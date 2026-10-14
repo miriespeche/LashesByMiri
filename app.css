@@ -1131,3 +1131,45 @@ html.splash-off::before, html.splash-off::after { display: none; }
   .footer-grid > div:has(.social-links) { order: 3; text-align: left; }
   .footer-grid > div:has(.social-links) .social-links { justify-content: flex-start; margin-top: 0.6rem; }
 }
+
+/* ==========================================================================
+   RESERVAS — tarjeta de políticas de atención (texto negro, prolijo)
+   ========================================================================== */
+.page-hero-content .policy-card {
+  margin-top: 1.4rem;
+  padding: 1.4rem 1.5rem;
+  background: #ffffff;
+  border: 1px solid rgba(188, 103, 136, 0.18);
+  border-radius: 22px;
+  box-shadow: 0 10px 26px rgba(146, 82, 106, 0.08);
+  color: #1c1418;
+}
+.page-hero-content .policy-card p { color: #1c1418; line-height: 1.65; margin: 0; }
+.page-hero-content .policy-card strong { color: #1c1418; font-weight: 800; }
+.page-hero-content .policy-title {
+  margin: 0 0 0.6rem;
+  font-family: "Manrope", sans-serif;
+  font-size: 1rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1.4;
+  color: #1c1418;
+}
+.page-hero-content .policy-intro { margin-bottom: 1rem !important; }
+.page-hero-content .policy-list { display: grid; gap: 0.55rem; margin-bottom: 1rem; }
+.page-hero-content .policy-item {
+  padding: 0.7rem 0.9rem 0.7rem 1rem;
+  border-left: 3px solid #d98aa7;
+  border-radius: 0 12px 12px 0;
+  background: #fdf3f7;
+}
+.page-hero-content .policy-location { margin-bottom: 0.9rem !important; }
+.page-hero-content .policy-footer {
+  padding-top: 0.9rem;
+  border-top: 1px dashed rgba(188, 103, 136, 0.35);
+  font-style: italic;
+}
+@media (max-width: 640px) {
+  .page-hero-content .policy-card { padding: 1.1rem 1rem; }
+  .page-hero-content .policy-item { padding: 0.65rem 0.75rem; }
+}
