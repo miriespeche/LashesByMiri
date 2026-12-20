@@ -1555,6 +1555,174 @@ if(sliderTrack && sliderBtns.length) {
   window.onresize = update;
 }
 
+// --- Agregar el turno al calendario de la clienta ---
+// Argentina está en UTC-3 todo el año (sin horario de verano).
+const BOOKING_UTC_OFFSET_MIN = 180;
+// Duración aproximada de cada servicio, en minutos (solo se usa para el evento del calendario)
+const bookingDurationMin = (service) => {
+  const s = String(service || "").toLowerCase();
+  if (/perfilado|retirado/.test(s)) return 30;
+  if (/lifting|laminado/.test(s)) return 60;
+  return 120;
+};
+const BOOKING_PLACES = { "Monserrat": "Monserrat, CABA", "José Marmol": "José Mármol, Buenos Aires" };
+const bookingPlaceOf = (studio) => {
+  const key = STUDIOS.find(s => isSameStudio(s, studio));
+  return BOOKING_PLACES[key] || studio || "";
+};
+
+const buildBookingEvent = ({ date, time, studio, service }) => {
+  const parts = String(normalizeDateStr(date) || "").split("/").map(Number);
+  const mins = slotMinutes(time);
+  if (parts.length !== 3 || parts.some(n => !n) || mins === null) return null;
+  const [d, m, y] = parts;
+  const start = new Date(Date.UTC(y, m - 1, d, 0, mins + BOOKING_UTC_OFFSET_MIN));
+  const end = new Date(start.getTime() + bookingDurationMin(service) * 60000);
+  const serviceName = capitalize(String(service || "Turno"));
+  return {
+    uid: `${getBookingCloudId(normalizeDateStr(date), time, studio)}@lashstudiobymiri`,
+    start, end,
+    title: `${serviceName} · LASH STUDIO MIRI`,
+    location: bookingPlaceOf(studio),
+    details: [
+      `Tu turno de ${serviceName} en ${studio}.`,
+      "Tolerancia máxima: 10 minutos.",
+      "Si todavía no enviaste el comprobante de la seña, mandalo por WhatsApp para confirmar el turno."
+    ].join("\n")
+  };
+};
+
+const icsStamp = (date) => date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+const icsEscape = (text) => String(text).replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/([,;])/g, "\\$1");
+// Las líneas de un .ics no deben pasar de 75 bytes: se cortan y siguen con un espacio
+const icsFold = (line) => {
+  const enc = new TextEncoder();
+  let out = "", bytes = 0;
+  for (const ch of line) {
+    const len = enc.encode(ch).length;
+    if (bytes + len > 74) { out += "\r\n "; bytes = 1; }
+    out += ch; bytes += len;
+  }
+  return out;
+};
+
+const buildBookingIcs = (ev) => [
+  "BEGIN:VCALENDAR",
+  "VERSION:2.0",
+  "PRODID:-//LASHSTUDIOBYMIRI//Turnos//ES",
+  "CALSCALE:GREGORIAN",
+  "METHOD:PUBLISH",
+  "BEGIN:VEVENT",
+  `UID:${ev.uid}`,
+  `DTSTAMP:${icsStamp(new Date())}`,
+  `DTSTART:${icsStamp(ev.start)}`,
+  `DTEND:${icsStamp(ev.end)}`,
+  `SUMMARY:${icsEscape(ev.title)}`,
+  `LOCATION:${icsEscape(ev.location)}`,
+  `DESCRIPTION:${icsEscape(ev.details)}`,
+  "BEGIN:VALARM",
+  "ACTION:DISPLAY",
+  "TRIGGER:-P1D",
+  `DESCRIPTION:${icsEscape("Mañana tenés turno en LASH STUDIO MIRI")}`,
+  "END:VALARM",
+  "BEGIN:VALARM",
+  "ACTION:DISPLAY",
+  "TRIGGER:-PT2H",
+  `DESCRIPTION:${icsEscape("En 2 horas tenés turno en LASH STUDIO MIRI")}`,
+  "END:VALARM",
+  "END:VEVENT",
+  "END:VCALENDAR"
+].map(icsFold).join("\r\n") + "\r\n";
+
+const googleCalendarUrl = (ev) => {
+  const params = new URLSearchParams({
+    action: "TEMPLATE",
+    text: ev.title,
+    dates: `${icsStamp(ev.start)}/${icsStamp(ev.end)}`,
+    details: ev.details,
+    location: ev.location,
+    ctz: "America/Argentina/Buenos_Aires"
+  });
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
+};
+
+const isAppleDevice = () => /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+// Navegador interno de Instagram/Facebook: no abre archivos de calendario
+const isInAppBrowser = () => /Instagram|FBAN|FBAV|FB_IAB/i.test(navigator.userAgent);
+
+const downloadBookingIcs = (ev) => {
+  const ics = buildBookingIcs(ev);
+  // En iPhone, Safari muestra el evento con el botón "Agregar al calendario"
+  const url = URL.createObjectURL(new Blob([ics], { type: "text/calendar;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "turno-lash-studio-miri.ics";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+};
+
+const CAL_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3.5 10h17M8 3v4M16 3v4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+
+// Pantalla final de la reserva: el turno ya quedó guardado; falta enviar la seña por WhatsApp
+const showBookingDone = ({ date, time, studio, service, waUrl }) => {
+  const ev = buildBookingEvent({ date, time, studio, service });
+  const old = document.getElementById("bookingDone");
+  if (old) old.remove();
+
+  const parts = String(normalizeDateStr(date)).split("/").map(Number);
+  const when = parts.length === 3 ? capitalize(longDate(new Date(parts[2], parts[1] - 1, parts[0]))) : date;
+
+  const sheet = document.createElement("div");
+  sheet.className = "booking-done";
+  sheet.id = "bookingDone";
+  sheet.setAttribute("role", "dialog");
+  sheet.setAttribute("aria-modal", "true");
+  sheet.setAttribute("aria-labelledby", "bookingDoneTitle");
+  sheet.innerHTML = `
+    <div class="booking-done-card">
+      <div class="booking-done-check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <div class="booking-done-title" id="bookingDoneTitle">¡Tu turno quedó reservado!</div>
+      <div class="booking-done-when"></div>
+      <div class="booking-done-where"></div>
+      <div class="booking-done-cal-wrap">
+        <div class="booking-done-label">Guardalo en tu calendario</div>
+        <div class="booking-done-cal">
+          <a class="booking-cal-btn" data-cal="google" target="_blank" rel="noopener">${CAL_ICON}<b>Google Calendar</b></a>
+          <button type="button" class="booking-cal-btn" data-cal="ics">${CAL_ICON}<b>iPhone / Outlook</b></button>
+        </div>
+      </div>
+      <div class="booking-done-hint" hidden>Si no se abre, tocá los tres puntitos de arriba y elegí "Abrir en el navegador".</div>
+      <div class="booking-done-step">Último paso: enviá el comprobante de la seña por WhatsApp para confirmarlo.</div>
+      <a class="button button-primary booking-done-wa">Enviar comprobante por WhatsApp</a>
+    </div>`;
+  sheet.querySelector(".booking-done-when").textContent = `${when} · ${time} hs`;
+  sheet.querySelector(".booking-done-where").textContent = `${capitalize(String(service))} · ${studio}`;
+  sheet.querySelector(".booking-done-wa").href = waUrl;
+
+  const calWrap = sheet.querySelector(".booking-done-cal-wrap");
+  if (!ev) {
+    calWrap.remove();
+  } else {
+    const gBtn = sheet.querySelector('[data-cal="google"]');
+    const iBtn = sheet.querySelector('[data-cal="ics"]');
+    gBtn.href = googleCalendarUrl(ev);
+    iBtn.addEventListener("click", () => downloadBookingIcs(ev));
+    // En iPhone se muestra primero la opción de Apple
+    if (isAppleDevice()) iBtn.parentNode.insertBefore(iBtn, gBtn);
+    if (isInAppBrowser()) sheet.querySelector(".booking-done-hint").hidden = false;
+  }
+
+  document.body.appendChild(sheet);
+  document.documentElement.classList.add("booking-done-open");
+  requestAnimationFrame(() => sheet.classList.add("is-in"));
+  const first = sheet.querySelector(".booking-cal-btn") || sheet.querySelector(".booking-done-wa");
+  if (first) first.focus({ preventScroll: true });
+};
+
 // --- Calendario de Reservas ---
 if(currentPage === "reservar") {
   const grid = document.getElementById("calendarGrid");
@@ -1848,13 +2016,10 @@ if(currentPage === "reservar") {
     const waText = encodeURIComponent(`¡Hola! Quiero confirmar mi turno para ${selectedService} en ${selStudio}: ${dStr} a las ${selT} a nombre de ${name}.\n\nAqui adjunto el comprobante.`);
     const waUrl = `https://wa.me/${WHATSAPP_NUMBER}?text=${waText}`;
 
-    // Cambiar estado visual antes de la redirección
-    btn.textContent = "¡Listo! Abriendo WhatsApp...";
-    
-    // Pequeño delay para asegurar que el guardado se procese
-    setTimeout(() => {
-      window.location.href = waUrl;
-    }, 600);
+    // Pantalla de "turno reservado": guardar en el calendario y enviar la seña por WhatsApp
+    btn.disabled = false;
+    btn.textContent = oldText;
+    showBookingDone({ date: dStr, time: selT, studio: selStudio, service: selectedService, waUrl });
   };
   renderCal();
 }

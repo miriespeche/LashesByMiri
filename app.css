@@ -1423,3 +1423,82 @@ html.adm-open, html.adm-open body { overflow: hidden; }
 @media (max-width: 420px) {
   .adm-shell .adm-sync { display: none; }
 }
+
+/* ==========================================================================
+   RESERVA — pantalla de "turno reservado" con "Agregar a mi calendario"
+   ========================================================================== */
+html.booking-done-open, html.booking-done-open body { overflow: hidden; }
+.booking-done {
+  position: fixed; inset: 0; z-index: 15000;
+  display: flex; align-items: center; justify-content: center;
+  padding: 1.25rem;
+  background: rgba(73, 52, 63, 0.38);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  opacity: 0; transition: opacity 0.3s ease;
+}
+.booking-done.is-in { opacity: 1; }
+.booking-done-card {
+  width: min(100%, 420px);
+  max-height: calc(100vh - 2.5rem); overflow-y: auto;
+  padding: 2rem 1.6rem 1.6rem;
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--border);
+  background:
+    radial-gradient(circle at top, rgba(244, 215, 225, 0.75), transparent 55%),
+    var(--surface-strong);
+  box-shadow: var(--shadow);
+  text-align: center;
+  transform: translateY(14px) scale(0.98);
+  transition: transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.booking-done.is-in .booking-done-card { transform: none; }
+.booking-done-check {
+  width: 58px; height: 58px; margin: 0 auto 0.9rem;
+  display: grid; place-items: center; border-radius: 50%;
+  color: #fff;
+  background: linear-gradient(135deg, var(--primary-strong) 0%, #e39cb7 100%);
+  box-shadow: 0 14px 30px rgba(188, 103, 136, 0.3);
+}
+.booking-done-check svg { width: 28px; height: 28px; }
+.booking-done-title {
+  font-family: "Cormorant Garamond", serif;
+  font-size: 1.95rem; font-weight: 700; line-height: 1.1;
+  color: var(--text);
+}
+.booking-done-when { margin-top: 0.55rem; font-weight: 800; color: var(--primary-strong); }
+.booking-done-where { margin-top: 0.2rem; color: var(--muted); font-size: 0.95rem; }
+.booking-done-cal-wrap {
+  margin-top: 1.3rem; padding: 1rem;
+  border-radius: var(--radius-md);
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+}
+.booking-done-label {
+  margin-bottom: 0.7rem;
+  font-size: 0.74rem; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--muted);
+}
+.booking-done-cal { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
+.booking-cal-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem;
+  min-height: 46px; padding: 0.55rem 0.7rem;
+  border-radius: 14px;
+  border: 1.5px solid var(--primary);
+  background: #fff; color: var(--primary-strong);
+  font: inherit; font-size: 0.86rem; cursor: pointer; text-decoration: none;
+  transition: background 0.2s ease, transform 0.2s ease;
+}
+.booking-cal-btn b { font-weight: 800; }
+.booking-cal-btn svg { width: 18px; height: 18px; flex: none; }
+.booking-cal-btn:hover { background: var(--background-soft); transform: translateY(-1px); }
+.booking-cal-btn:focus-visible, .booking-done-wa:focus-visible { outline: 3px solid var(--primary-soft); outline-offset: 2px; }
+.booking-done-step { margin: 1.2rem 0 0.9rem; font-size: 0.92rem; color: var(--text); line-height: 1.5; }
+.booking-done-wa { display: flex; justify-content: center; width: 100%; }
+@media (max-width: 380px) {
+  .booking-done-cal { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .booking-done, .booking-done-card { transition: none; }
+}
+.booking-done-hint { margin-top: 0.7rem; font-size: 0.8rem; color: var(--muted); line-height: 1.45; }
+.booking-done-hint[hidden] { display: none; }
