@@ -1173,3 +1173,18 @@ html.splash-off::before, html.splash-off::after { display: none; }
   .page-hero-content .policy-card { padding: 1.1rem 1rem; }
   .page-hero-content .policy-item { padding: 0.65rem 0.75rem; }
 }
+
+/* ==========================================================================
+   PANEL — ingreso con usuario y contraseña
+   ========================================================================== */
+.admin-overlay.admin-login .admin-modal { width: min(100%, 440px); height: auto; }
+.admin-overlay.admin-login .admin-body { display: grid; gap: 1rem; padding: 1.5rem; }
+.admin-overlay.admin-login .admin-field input {
+  padding: 0.85rem 1rem;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: #fff;
+  font-size: 1rem;
+}
+.admin-overlay.admin-login .admin-field input:focus { outline: 2px solid var(--primary-soft); border-color: var(--primary); }
+.admin-login-error { min-height: 1.2em; margin: 0; color: #b4405f; font-size: 0.9rem; font-weight: 700; }

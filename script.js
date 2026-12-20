@@ -1,4 +1,4 @@
-let WHATSAPP_NUMBER = localStorage.getItem("miri_wa_number") || "5491144123280";
+let WHATSAPP_NUMBER = String(localStorage.getItem("miri_wa_number") || "5491144123280").replace(/\D/g, "") || "5491144123280";
 const DEFAULT_MESSAGE = "Hola, quiero reservar un turno para extensiones de pestañas";
 let BANK_ALIAS = localStorage.getItem("miri_mp_link") || "mirandaespeche";
 let BANK_NAME = "Miranda Espeche";
@@ -221,11 +221,80 @@ const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => (
 
 const withTimeout = (promise, ms) => Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(null), ms))]);
 
+// --- Acceso de administración (Supabase Auth) ---
+// El panel solo se abre con usuario y contraseña. La sesión vive en esta pestaña (sessionStorage)
+// y las escrituras viajan con el token de la sesión: así la base de datos puede rechazar
+// cualquier cambio que no venga de Miri (ver seguridad/supabase-seguridad.sql).
+const ADMIN_SESSION_KEY = "miri_admin_session";
+let adminSession = (() => {
+  try { return JSON.parse(sessionStorage.getItem(ADMIN_SESSION_KEY) || "null"); } catch (e) { return null; }
+})();
+const saveAdminSession = (session) => {
+  adminSession = session || null;
+  try {
+    if (adminSession) sessionStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify(adminSession));
+    else sessionStorage.removeItem(ADMIN_SESSION_KEY);
+  } catch (e) {}
+};
+const isAdminLoggedIn = () => !!(adminSession && adminSession.access_token);
+
+const authTokenRequest = async (grantType, body) => {
+  const response = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=${grantType}`, {
+    method: "POST",
+    headers: { "apikey": SUPABASE_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.access_token) throw new Error(data.error_description || data.msg || "auth");
+  return {
+    access_token: data.access_token,
+    refresh_token: data.refresh_token,
+    expires_at: Date.now() + (Number(data.expires_in) || 3600) * 1000,
+    email: (data.user && data.user.email) || ""
+  };
+};
+
+const adminSignIn = async (email, password) => saveAdminSession(await authTokenRequest("password", { email, password }));
+
+const adminSignOut = () => {
+  const old = adminSession;
+  saveAdminSession(null);
+  if (old && old.access_token) {
+    fetch(`${SUPABASE_URL}/auth/v1/logout`, {
+      method: "POST",
+      headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${old.access_token}` }
+    }).catch(() => {});
+  }
+};
+
+let adminRefreshPromise = null;
+const getAccessToken = async () => {
+  if (!isAdminLoggedIn()) return SUPABASE_KEY;
+  if (Date.now() < (adminSession.expires_at || 0) - 60000) return adminSession.access_token;
+  if (!adminRefreshPromise) {
+    adminRefreshPromise = authTokenRequest("refresh_token", { refresh_token: adminSession.refresh_token })
+      .then(saveAdminSession)
+      .catch(() => saveAdminSession(null))
+      .finally(() => { adminRefreshPromise = null; });
+  }
+  await adminRefreshPromise;
+  return isAdminLoggedIn() ? adminSession.access_token : SUPABASE_KEY;
+};
+
+const cloudHeaders = async (extra = {}) => ({
+  "apikey": SUPABASE_KEY,
+  "Authorization": `Bearer ${await getAccessToken()}`,
+  ...extra
+});
+
+// Solo dígitos: evita que un dato alterado convierta el link de WhatsApp en otra cosa
+const sanitizeWhatsapp = (value) => String(value ?? "").replace(/\D/g, "").slice(0, 20);
+
 const cloudFetch = async (table, query = "select=*") => {
   if (!isCloudEnabled()) return null;
   try {
     const response = await fetch(`${SUPABASE_URL}/rest/v1/${table}?${query}`, {
-      headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}` },
+      headers: await cloudHeaders(),
       cache: "no-store"
     });
     return response.ok ? await response.json() : null;
@@ -240,12 +309,10 @@ const cloudUpsert = async (table, data) => {
     const url = `${SUPABASE_URL}/rest/v1/${table}`;
     const response = await fetch(url, {
       method: "POST",
-      headers: { 
-        "apikey": SUPABASE_KEY, 
-        "Authorization": `Bearer ${SUPABASE_KEY}`, 
-        "Content-Type": "application/json", 
-        "Prefer": "resolution=merge-duplicates" 
-      },
+      headers: await cloudHeaders({
+        "Content-Type": "application/json",
+        "Prefer": "resolution=merge-duplicates"
+      }),
       body: JSON.stringify(data)
     });
 
@@ -274,11 +341,59 @@ const cloudDelete = async (table, id) => {
   try {
     const response = await fetch(`${SUPABASE_URL}/rest/v1/${table}?id=eq.${encodeURIComponent(id)}`, {
       method: "DELETE",
-      headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}` }
+      headers: await cloudHeaders()
     });
     return response.ok;
   } catch (e) { return false; }
 };
+
+// Alta de un turno desde la web: INSERT simple, nunca pisa un turno existente.
+// Devuelve "ok", "taken" (ese horario ya está tomado en la nube) o "error".
+const cloudInsertBooking = async (row) => {
+  if (!isCloudEnabled()) return "error";
+  try {
+    const response = await fetch(`${SUPABASE_URL}/rest/v1/bookings`, {
+      method: "POST",
+      headers: await cloudHeaders({ "Content-Type": "application/json", "Prefer": "return=minimal" }),
+      body: JSON.stringify(row)
+    });
+    if (response.ok) return "ok";
+    if (response.status === 409) return "taken";
+    return "error";
+  } catch (e) { return "error"; }
+};
+
+// Turnos ocupados. El público lee la vista "booked_slots" (solo fecha/hora/estudio, sin nombres);
+// si esa vista todavía no existe en la base, se usa la tabla como antes. Miri (logueada) ve todo.
+const fetchBookedRows = async (query = "") => {
+  if (isAdminLoggedIn()) return cloudFetch("bookings", query ? `select=*&${query}` : "select=*");
+  const publicRows = await cloudFetch("booked_slots", query ? `select=id,date,time&${query}` : "select=id,date,time");
+  if (publicRows !== null) return publicRows;
+  return cloudFetch("bookings", query ? `select=id&${query}` : "select=*");
+};
+
+// Limpia el HTML guardado desde el editor antes de mostrarlo (bloquea scripts y eventos inyectados)
+const BLOCKED_TAGS = "script, iframe, frame, frameset, object, embed, link, meta, style, base, form, input, textarea, select, button";
+const sanitizeEditableHtml = (html) => {
+  const tpl = document.createElement("template");
+  tpl.innerHTML = String(html ?? "");
+  tpl.content.querySelectorAll(BLOCKED_TAGS).forEach(n => n.remove());
+  tpl.content.querySelectorAll("*").forEach(el => {
+    [...el.attributes].forEach(attr => {
+      const name = attr.name.toLowerCase();
+      const value = attr.value.replace(/[\s\u0000-\u001f]/g, "").toLowerCase();
+      if (name.startsWith("on") || name === "srcdoc" || name === "formaction" ||
+          (/(^|:)(href|src|action|xlink:href)$/.test(name) && /^(javascript|vbscript|data:text)/.test(value))) {
+        el.removeAttribute(attr.name);
+      }
+    });
+  });
+  return tpl.innerHTML;
+};
+
+// Solo imágenes subidas desde el panel (base64), https o archivos propios
+const isSafeImageSrc = (src) => typeof src === "string" &&
+  /^(data:image\/(png|jpe?g|gif|webp|avif);base64,[a-z0-9+/=\s]+$|https:\/\/|img\/)/i.test(src) && !/["'()\\<>]/.test(src.slice(0, 300));
 
 const getElementPath = (el) => {
   if (el.id) return `#${el.id}`;
@@ -311,9 +426,9 @@ const loadInitialData = async () => {
     console.log("Cargando respaldo desde miri_data.json...");
 
     if (data.config) {
-      if (!localStorage.getItem("miri_wa_number") && data.config.wa) {
-        localStorage.setItem("miri_wa_number", data.config.wa);
-        WHATSAPP_NUMBER = data.config.wa;
+      if (!localStorage.getItem("miri_wa_number") && sanitizeWhatsapp(data.config.wa)) {
+        WHATSAPP_NUMBER = sanitizeWhatsapp(data.config.wa);
+        localStorage.setItem("miri_wa_number", WHATSAPP_NUMBER);
       }
       if (!localStorage.getItem("miri_mp_link") && data.config.mp) {
         localStorage.setItem("miri_mp_link", data.config.mp);
@@ -523,6 +638,12 @@ const injectAdminUI = () => {
               <button class="button button-primary admin-save" id="adminSaveConfig" type="button">Guardar</button>
             </div>
 
+            <div class="admin-card">
+              <h3>Sesión</h3>
+              <p class="admin-hint" id="adminSessionInfo">Sesión iniciada.</p>
+              <button class="button button-secondary admin-save" id="adminLogout" type="button">Cerrar sesión</button>
+            </div>
+
             <details class="admin-card admin-advanced">
               <summary>Opciones avanzadas</summary>
               <p class="admin-hint">Solo para uso técnico. No hace falta tocar esto en el día a día.</p>
@@ -566,9 +687,15 @@ const injectAdminUI = () => {
     location.reload();
   };
   document.getElementById("adminSyncFromCloud").onclick = () => syncWithCloud(true);
+  document.getElementById("adminLogout").onclick = () => {
+    adminSignOut();
+    adminOverlay.style.display = "none";
+    // Se vuelven a bajar los turnos como visitante (sin nombres)
+    syncWithCloud().catch(() => {});
+  };
   document.getElementById("adminResetLocal").onclick = () => { if(confirm("¿Borrar todo?")) { localStorage.clear(); location.reload(); } };
   document.getElementById("adminSaveConfig").onclick = () => {
-    const wa = document.getElementById("adminWaNumber").value.trim();
+    const wa = sanitizeWhatsapp(document.getElementById("adminWaNumber").value);
     const mp = document.getElementById("adminMpLink").value.trim();
     if(wa) localStorage.setItem("miri_wa_number", wa);
     if(mp) localStorage.setItem("miri_mp_link", mp);
@@ -650,7 +777,10 @@ const injectAdminUI = () => {
         supabase_url: SUPABASE_URL,
         supabase_key: SUPABASE_KEY
       }, 
-      bookings: JSON.parse(localStorage.getItem("bookedSlots") || "{}"), 
+      // Sin nombres de clientas: este archivo suele subirse al repositorio público
+      bookings: Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem("bookedSlots") || "{}")).map(([day, list]) => [
+        day, (Array.isArray(list) ? list : []).map(item => (item && typeof item === "object") ? { ...item, name: "-" } : item)
+      ])), 
       schedule: getSchedulePayload(),
       changes: {} 
     };
@@ -798,7 +928,69 @@ const injectAdminUI = () => {
   selectDay(new Date());
 };
 
+// Ingreso con usuario y contraseña antes de abrir el panel
+const showAdminLogin = () => {
+  let overlay = document.getElementById("adminLoginOverlay");
+  if (!overlay) {
+    overlay = document.createElement("div");
+    overlay.id = "adminLoginOverlay";
+    overlay.className = "admin-overlay admin-login";
+    overlay.innerHTML = `
+      <form class="admin-modal" id="adminLoginForm" autocomplete="on" novalidate>
+        <header class="admin-head">
+          <div>
+            <span class="admin-kicker">Acceso privado</span>
+            <h2>Iniciar sesión</h2>
+          </div>
+          <button class="admin-close" id="adminLoginClose" type="button" aria-label="Cerrar">&times;</button>
+        </header>
+        <div class="admin-body">
+          <div class="admin-field">
+            <label for="adminLoginEmail">Email</label>
+            <input type="email" id="adminLoginEmail" autocomplete="username" required>
+          </div>
+          <div class="admin-field">
+            <label for="adminLoginPassword">Contraseña</label>
+            <input type="password" id="adminLoginPassword" autocomplete="current-password" required>
+          </div>
+          <p class="admin-login-error" id="adminLoginError" role="alert"></p>
+          <button class="button button-primary admin-save" id="adminLoginSubmit" type="submit">Entrar</button>
+        </div>
+      </form>`;
+    document.body.appendChild(overlay);
+    const close = () => { overlay.style.display = "none"; };
+    overlay.querySelector("#adminLoginClose").addEventListener("click", close);
+    overlay.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+    overlay.querySelector("#adminLoginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const email = overlay.querySelector("#adminLoginEmail").value.trim();
+      const password = overlay.querySelector("#adminLoginPassword").value;
+      const errorEl = overlay.querySelector("#adminLoginError");
+      const submit = overlay.querySelector("#adminLoginSubmit");
+      errorEl.textContent = "";
+      if (!email || !password) { errorEl.textContent = "Completá email y contraseña."; return; }
+      if (!isCloudEnabled()) { errorEl.textContent = "La nube no está configurada."; return; }
+      submit.disabled = true;
+      submit.textContent = "Entrando...";
+      try {
+        await adminSignIn(email, password);
+        overlay.querySelector("#adminLoginPassword").value = "";
+        close();
+        openAdminPanel();
+      } catch (err) {
+        errorEl.textContent = "Email o contraseña incorrectos.";
+      } finally {
+        submit.disabled = false;
+        submit.textContent = "Entrar";
+      }
+    });
+  }
+  overlay.style.display = "flex";
+  setTimeout(() => overlay.querySelector("#adminLoginEmail").focus(), 50);
+};
+
 const openAdminPanel = () => {
+  if (!isAdminLoggedIn()) { showAdminLogin(); return; }
   // Forzar reinyección si falta el campo de horarios (por actualizaciones de código)
   if(adminOverlay && !document.getElementById("adminWorkSlots")) {
     adminOverlay.remove();
@@ -807,6 +999,8 @@ const openAdminPanel = () => {
   if(!adminOverlay) injectAdminUI();
   adminOverlay.style.display = "flex";
   document.getElementById("adminWaNumber").value = WHATSAPP_NUMBER;
+  const sessionInfo = document.getElementById("adminSessionInfo");
+  if (sessionInfo) sessionInfo.textContent = adminSession && adminSession.email ? `Sesión iniciada como ${adminSession.email}.` : "Sesión iniciada.";
   document.getElementById("adminMpLink").value = BANK_ALIAS;
   
   const currentWorkStudio = document.getElementById("adminWorkSlotStudio").value;
@@ -1044,7 +1238,7 @@ if(currentPage === "reservar") {
   document.getElementById("nextMonth").onclick = () => { curr.setMonth(curr.getMonth()+1); animCal = true; renderCal(); };
   document.getElementById("confirmBooking").onclick = async () => {
     const nameInput = document.getElementById("clientName");
-    const name = nameInput.value.trim();
+    const name = nameInput.value.trim().slice(0, 80);
     const urlParams = new URLSearchParams(window.location.search);
     const selectedService = urlParams.get('servicio') || "extensiones de pestañas";
     
@@ -1103,7 +1297,7 @@ if(currentPage === "reservar") {
     // Verificación en la nube: evita pisar un turno que otra persona reservó desde otro dispositivo
     if(isCloudEnabled()) {
       const cloudId = getBookingCloudId(normalizeDateStr(dStr), selT, selStudio);
-      const existing = await cloudFetch("bookings", `select=id&id=eq.${encodeURIComponent(cloudId)}`);
+      const existing = await fetchBookedRows(`id=eq.${encodeURIComponent(cloudId)}`);
       if (existing && existing.length > 0) {
         alert("Lo sentimos, este turno acaba de ser reservado. Por favor, selecciona otro horario.");
         btn.disabled = false;
@@ -1134,13 +1328,27 @@ if(currentPage === "reservar") {
         created_at: createdAt
       });
       
-      const success = await cloudUpsert("bookings", {
+      const insertResult = await cloudInsertBooking({
         id: safeId,
         date: normD,
         time: selT,
         service: encodeBookingCloudMeta(selectedService, selStudio, name)
       });
-      
+
+      if (insertResult === "taken") {
+        // Otra persona tomó este horario en el mismo momento: se deshace la reserva local
+        b[dStr] = b[dStr].filter(item => !(item && item.created_at === createdAt && item.time === selT));
+        localStorage.setItem("bookedSlots", JSON.stringify(b));
+        removePendingCloudBooking(safeId);
+        alert("Lo sentimos, este turno acaba de ser reservado. Por favor, selecciona otro horario.");
+        btn.disabled = false;
+        btn.textContent = oldText;
+        await syncBookingsFromCloud();
+        if (window.__miriRenderCal) window.__miriRenderCal();
+        return;
+      }
+      const success = insertResult === "ok";
+
       if (!success) {
         // Silencioso para clientes: solo notificamos si estamos en modo admin (MiriAdmin abierta)
         const isAdminPanelOpen = adminOverlay && adminOverlay.style.display === "flex";
@@ -1173,8 +1381,9 @@ if(currentPage === "reservar") {
 const enableVisualEditing = () => {
   document.body.classList.add('editing-mode');
   const bar = document.createElement('div'); bar.className='admin-alert';
-  bar.innerHTML = `<span>MODO EDICIÓN</span><button id="adminSaveVisual">Guardar</button><button onclick="location.reload()">Salir</button>`;
+  bar.innerHTML = `<span>MODO EDICIÓN</span><button id="adminSaveVisual">Guardar</button><button type="button" id="adminExitVisual">Salir</button>`;
   document.body.appendChild(bar);
+  bar.querySelector("#adminExitVisual").addEventListener("click", () => location.reload());
   
   // Textos editables
   document.querySelectorAll('p, h1, h2, h3, span, strong, small, figcaption, .eyebrow, .button:not([href]), .service-card h3, .service-price, .price-list p, .price-list strong').forEach(el => { 
@@ -1312,7 +1521,7 @@ const applySavedChanges = () => {
     const isServiceText = el && (el.classList.contains('service-price') || (el.parentElement && el.parentElement.classList.contains('service-card') && el.tagName === 'H3') || el.closest('.price-list'));
     
     if (el && !el.classList.contains('menu-toggle') && (!el.classList.contains('button') || isServiceText) && d.texts[p] !== undefined && d.texts[p] !== null) {
-      let cleanHtml = d.texts[p].replace(/contenteditable="true"/g, '').replace(/contenteditable="false"/g, '');
+      let cleanHtml = sanitizeEditableHtml(String(d.texts[p]).replace(/contenteditable="true"/g, '').replace(/contenteditable="false"/g, ''));
       if (el.innerHTML !== cleanHtml) el.innerHTML = cleanHtml; 
       if (!isEditing) el.contentEditable = "false";
     }
@@ -1322,7 +1531,7 @@ const applySavedChanges = () => {
     if (el) {
       let src = d.images[p];
       if (typeof src === 'object' && src !== null && src.src) src = src.src;
-      if (typeof src === 'string') {
+      if (isSafeImageSrc(src)) {
         if (el.tagName === 'IMG') {
           if (el.src !== src) el.src = src;
         } else {
@@ -1335,7 +1544,7 @@ const applySavedChanges = () => {
 };
 
 const syncBookingsFromCloud = async () => {
-  const d = await cloudFetch("bookings");
+  const d = await fetchBookedRows();
   if (!d) return false;
   console.log(`Sincronizando ${d.length} turnos desde la nube...`);
   const pendingCloudBookings = loadPendingCloudBookings();
@@ -1382,10 +1591,15 @@ const syncBookingsFromCloud = async () => {
 const syncConfigFromCloud = async () => {
   const d = await cloudFetch("config");
   if (!(d && d[0])) return false;
-  localStorage.setItem("miri_wa_number", d[0].wa);
-  localStorage.setItem("miri_mp_link", d[0].mp);
-  WHATSAPP_NUMBER = d[0].wa;
-  BANK_ALIAS = d[0].mp;
+  const cloudWa = sanitizeWhatsapp(d[0].wa);
+  if (cloudWa) {
+    localStorage.setItem("miri_wa_number", cloudWa);
+    WHATSAPP_NUMBER = cloudWa;
+  }
+  if (d[0].mp) {
+    localStorage.setItem("miri_mp_link", String(d[0].mp));
+    BANK_ALIAS = String(d[0].mp);
+  }
   const displayNum = document.getElementById("display-number");
   if (displayNum) displayNum.textContent = `+${WHATSAPP_NUMBER}`;
   return true;
