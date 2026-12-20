@@ -1188,3 +1188,238 @@ html.splash-off::before, html.splash-off::after { display: none; }
 }
 .admin-overlay.admin-login .admin-field input:focus { outline: 2px solid var(--primary-soft); border-color: var(--primary); }
 .admin-login-error { min-height: 1.2em; margin: 0; color: #b4405f; font-size: 0.9rem; font-weight: 700; }
+
+/* ==========================================================================
+   PANEL DE ADMINISTRACIÓN — versión completa (Inicio, Turnos, Agenda, Horarios, Página, Ajustes)
+   ========================================================================== */
+html.adm-open, html.adm-open body { overflow: hidden; }
+
+.adm-shell .admin-modal { width: min(100%, 1100px); height: min(92vh, 940px); }
+.adm-shell .admin-head { gap: 1rem; }
+.adm-head-right { display: flex; align-items: center; gap: 0.8rem; }
+.adm-sync {
+  display: inline-flex; align-items: center; gap: 0.45rem;
+  padding: 0.4rem 0.8rem; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22); color: #fff;
+  font-size: 0.78rem; font-weight: 800; white-space: nowrap;
+}
+.adm-sync::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #fff; }
+.adm-sync.is-ok::before { background: #8ff0b4; box-shadow: 0 0 0 3px rgba(143, 240, 180, 0.3); }
+.adm-sync.is-off::before { background: #ffd27a; }
+.adm-sync.is-syncing::before { animation: admPulse 1s ease-in-out infinite; }
+@keyframes admPulse { 50% { opacity: 0.3; } }
+
+/* Estructura: menú lateral en escritorio */
+.adm-main { flex: 1 1 auto; display: grid; grid-template-columns: 210px minmax(0, 1fr); min-height: 0; }
+.adm-shell .admin-tabs {
+  flex-direction: column; gap: 0.3rem;
+  padding: 1rem 0.75rem; overflow-y: auto;
+  border-bottom: 0; border-right: 1px solid var(--border);
+  background: linear-gradient(180deg, #fff 0%, #fff7fa 100%);
+}
+.adm-shell .admin-tab {
+  flex: 0 0 auto; display: flex; align-items: center; gap: 0.7rem;
+  min-height: 48px; padding: 0.6rem 0.9rem; border-radius: 16px;
+  text-align: left; font-size: 0.95rem;
+}
+.adm-shell .admin-tab b { font-weight: 800; }
+.adm-shell .admin-tab svg {
+  flex: 0 0 auto; width: 21px; height: 21px;
+  fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.adm-shell .admin-body { padding: 1.4rem; background: #fffaf7; }
+.adm-shell .admin-card h3 { margin-bottom: 0.7rem; }
+.adm-intro { margin-bottom: 1rem; }
+.adm-small { font-size: 0.82rem; margin: 0.4rem 0 0.8rem; }
+.adm-muted { padding: 0.6rem 0; color: var(--muted); font-size: 0.9rem; }
+.adm-label { margin-bottom: 0.55rem; font-size: 0.75rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.adm-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+.adm-two > .admin-card { margin-bottom: 0; }
+.adm-form-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 1rem; }
+.adm-form-actions .button { min-height: 46px; padding: 0.65rem 1.2rem; }
+.adm-shell .admin-field input,
+.adm-shell .admin-field select,
+.adm-toolbar input,
+.adm-toolbar select,
+.adm-addslot input {
+  width: 100%; min-height: 46px; padding: 0.7rem 0.95rem;
+  border: 1px solid var(--border); border-radius: 14px;
+  background: #fff; color: var(--text); font-size: 1rem;
+}
+.adm-shell input:focus, .adm-shell select:focus { outline: 2px solid var(--primary-soft); border-color: var(--primary); }
+
+/* Inicio */
+.adm-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.7rem; margin-bottom: 1rem; }
+.adm-stats .admin-stat span { display: block; margin-top: 0.3rem; font-size: 0.7rem; }
+.adm-next { display: flex; align-items: center; gap: 1rem; }
+.adm-next-time {
+  min-width: 84px; padding: 0.9rem 0.6rem; border-radius: 18px; text-align: center;
+  background: linear-gradient(135deg, #e39cb7, #bc6788); color: #fff;
+  font-family: "Cormorant Garamond", serif; font-size: 1.7rem; font-weight: 700; line-height: 1;
+}
+.adm-next-name { display: block; font-size: 1.1rem; }
+.adm-next-meta { margin-top: 0.2rem; color: var(--muted); font-size: 0.9rem; }
+.adm-quick { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
+.adm-quick button {
+  display: flex; align-items: center; gap: 0.6rem;
+  min-height: 52px; padding: 0.7rem 0.9rem; border-radius: 16px;
+  background: var(--surface-soft); border: 1px solid var(--border);
+  color: var(--text); font-weight: 800; font-size: 0.88rem; text-align: left;
+  transition: background 0.2s ease, transform 0.15s ease;
+}
+.adm-quick button:hover { background: var(--primary-soft); }
+.adm-quick button:active { transform: scale(0.98); }
+.adm-quick svg { flex: 0 0 auto; width: 20px; height: 20px; fill: none; stroke: var(--primary-strong); stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Turnos */
+.adm-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin-bottom: 0.8rem; }
+.adm-toolbar input[type="search"] { flex: 1 1 260px; width: auto; }
+.adm-toolbar select { flex: 0 1 220px; width: auto; }
+.adm-toolbar-split { justify-content: space-between; }
+.adm-toolbar .admin-segment { margin-bottom: 0; }
+.adm-shell .admin-segment button { padding: 0.4rem 1rem; }
+.adm-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.adm-actions .button { min-height: 44px; padding: 0.55rem 1.1rem; font-size: 0.9rem; }
+.adm-newbooking[hidden] { display: none !important; }
+.adm-newbooking { border-color: rgba(201, 165, 106, 0.4); background: linear-gradient(135deg, #fff, #fff8f2); }
+.adm-count { margin: 0.2rem 0 0.2rem; font-size: 0.82rem; font-weight: 700; color: var(--muted); }
+.adm-shell .admin-day-head { text-transform: none; letter-spacing: 0.02em; font-size: 0.92rem; }
+.adm-shell .admin-day-head::first-letter { text-transform: uppercase; }
+.adm-shell .admin-booking { grid-template-columns: auto 1fr auto; }
+.adm-shell .admin-booking.is-compact { padding: 0.6rem 0.7rem; box-shadow: none; }
+.adm-shell .admin-booking.is-compact .admin-booking-time { min-width: 58px; padding: 0.5rem 0.4rem; font-size: 1.15rem; }
+.adm-booking-actions { display: flex; align-items: center; gap: 0.4rem; }
+.adm-icon-btn {
+  display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px;
+  background: var(--surface-soft); border: 1px solid var(--border); color: var(--primary-strong);
+}
+.adm-icon-btn:hover { background: var(--primary-soft); }
+.adm-icon-btn svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.adm-studio {
+  display: inline-block; padding: 0.1rem 0.55rem; border-radius: 999px;
+  font-style: normal; font-size: 0.74rem; font-weight: 800;
+}
+.adm-studio.monserrat { background: #fbe3ec; color: #a24f73; }
+.adm-studio.jose-marmol { background: #efe6fb; color: #6b4aa0; }
+
+/* Agenda */
+.adm-agenda { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 1rem; align-items: start; margin-bottom: 1rem; }
+.adm-agenda > .admin-card { margin-bottom: 0; }
+.adm-cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.7rem; }
+.adm-cal-head div { font-family: "Cormorant Garamond", serif; font-size: 1.35rem; font-weight: 700; }
+.adm-cal-head button {
+  display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%;
+  background: var(--surface-soft); border: 1px solid var(--border); color: var(--primary-strong); font-size: 1.4rem; line-height: 1;
+}
+.adm-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.adm-cal-dow { padding: 0.3rem 0; text-align: center; font-size: 0.7rem; font-weight: 800; color: var(--muted); }
+.adm-cal-day {
+  position: relative; display: grid; place-items: center;
+  aspect-ratio: 1 / 1; min-width: 0; border-radius: 12px;
+  background: #fff; border: 1px solid rgba(188, 103, 136, 0.12);
+  color: var(--text); font-size: 0.9rem;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+.adm-cal-day b { font-weight: 700; }
+.adm-cal-day:hover { background: var(--primary-soft); }
+.adm-cal-day.is-past { opacity: 0.5; }
+.adm-cal-day.is-today { border-color: var(--primary); }
+.adm-cal-day.has-custom::after { content: ""; position: absolute; bottom: 4px; left: 50%; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: var(--gold); }
+.adm-cal-day.is-closed { background: #f6eef1; color: #b19aa5; text-decoration: line-through; }
+.adm-cal-day.is-selected { background: linear-gradient(135deg, #e39cb7, #bc6788); color: #fff; border-color: transparent; opacity: 1; text-decoration: none; box-shadow: 0 6px 14px rgba(188, 103, 136, 0.35); }
+.adm-cal-count {
+  position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px; padding: 0 4px;
+  display: grid; place-items: center; border-radius: 999px;
+  background: #bc6788; color: #fff; font-style: normal; font-size: 0.66rem; font-weight: 800;
+  border: 2px solid #fff;
+}
+.adm-legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; margin-top: 0.8rem; font-size: 0.76rem; color: var(--muted); }
+.adm-legend div { display: flex; align-items: center; gap: 0.35rem; }
+.adm-legend i { width: 10px; height: 10px; border-radius: 50%; }
+.lg-booked { background: #bc6788; }
+.lg-custom { background: var(--gold); }
+.lg-closed { background: #d9c3cc; }
+
+.adm-day-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.8rem; margin-bottom: 0.6rem; }
+.adm-day-kicker { font-size: 0.7rem; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.adm-shell .adm-day-title { margin: 0.1rem 0 0; }
+.adm-badge { flex: 0 0 auto; padding: 0.35rem 0.75rem; border-radius: 999px; font-size: 0.76rem; font-weight: 800; }
+.adm-badge.is-open { background: #e6f6ec; color: #2f7a4b; }
+.adm-badge.is-custom { background: #fbf1de; color: #8f6a2c; }
+.adm-badge.is-closed { background: #fdeaea; color: #a03a3a; }
+.adm-day-section { padding: 1rem 0; border-top: 1px solid rgba(188, 103, 136, 0.12); }
+.adm-day-section:last-child { padding-bottom: 0; }
+.adm-day-bookings .admin-booking { margin-bottom: 0.45rem; }
+.adm-small-btn { min-height: 40px; padding: 0.45rem 1rem; font-size: 0.86rem; margin-top: 0.3rem; }
+.adm-studio-switch { margin-bottom: 0.2rem; }
+.adm-day-danger { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+.adm-day-danger .button { min-height: 44px; padding: 0.55rem 1.1rem; font-size: 0.9rem; }
+
+/* Editor de horarios */
+.adm-chips { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+.adm-chip {
+  display: inline-flex; align-items: center; gap: 0.2rem;
+  padding: 0.25rem 0.3rem 0.25rem 0.8rem; border-radius: 999px;
+  background: #fff; border: 1px solid rgba(188, 103, 136, 0.28);
+  box-shadow: 0 2px 6px rgba(146, 82, 106, 0.06);
+}
+.adm-chip b { font-size: 0.95rem; font-variant-numeric: tabular-nums; }
+.adm-chip button {
+  display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%;
+  color: #b4405f; font-size: 1.1rem; line-height: 1;
+}
+.adm-chip button:hover { background: #fdeaea; }
+.adm-chips-empty { padding: 0.7rem 0.9rem; border-radius: 14px; background: #fdf1f4; color: #a03a3a; font-size: 0.88rem; }
+.adm-addslot { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.5rem; margin-top: 0.8rem; max-width: 420px; }
+.adm-addslot input { min-width: 0; width: 100%; }
+.adm-addslot .button { width: auto !important; min-width: 0; min-height: 46px; padding: 0.5rem 1rem; font-size: 0.9rem; white-space: nowrap; }
+
+/* Página */
+.adm-pages { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.adm-page-link {
+  padding: 0.6rem 1rem; border-radius: 999px;
+  background: var(--surface-soft); border: 1px solid var(--border);
+  font-weight: 800; font-size: 0.9rem; color: var(--primary-strong);
+}
+.adm-page-link:hover { background: var(--primary-soft); }
+.adm-page-link.is-current { background: linear-gradient(135deg, #e39cb7, #bc6788); color: #fff; border-color: transparent; }
+.adm-note { background: linear-gradient(135deg, #fff, #fff8f0); }
+
+/* Avisos */
+.admin-toast.is-ok { background: #2f6b47; }
+.admin-toast.is-error { background: #a03a3a; }
+.adm-shell .admin-toast { max-width: calc(100% - 2rem); text-align: center; }
+
+/* Tablet y celular: pestañas arriba, en una fila tipo app */
+@media (max-width: 900px) {
+  .adm-main { display: flex; flex-direction: column; }
+  .adm-shell .admin-tabs {
+    flex-direction: row; gap: 0.2rem; padding: 0.45rem 0.5rem;
+    border-right: 0; border-bottom: 1px solid var(--border); overflow-x: auto;
+  }
+  .adm-shell .admin-tab {
+    flex: 1 1 0; min-width: 52px; flex-direction: column; justify-content: center; gap: 0.2rem;
+    min-height: 54px; padding: 0.35rem 0.1rem; border-radius: 14px;
+    font-size: 0.66rem; letter-spacing: -0.01em; text-align: center;
+  }
+  .adm-shell .admin-tab svg { width: 20px; height: 20px; }
+  .adm-agenda { grid-template-columns: 1fr; }
+  .adm-stats { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 640px) {
+  .adm-shell .admin-body { padding: 0.9rem; }
+  .adm-sync { padding: 0.3rem 0.6rem; font-size: 0.7rem; }
+  .adm-quick { grid-template-columns: 1fr; }
+  .adm-toolbar select { flex: 1 1 100%; }
+  .adm-actions, .adm-actions .button { flex: 1 1 auto; }
+  .adm-shell .admin-segment { display: grid; grid-template-columns: repeat(4, 1fr); width: 100%; }
+  .adm-shell .admin-segment.adm-studio-switch { grid-template-columns: repeat(2, 1fr); }
+  .adm-shell .admin-segment button { padding: 0.4rem 0.3rem; font-size: 0.85rem; }
+  .adm-shell .admin-booking { grid-template-columns: auto 1fr; }
+  .adm-shell .adm-booking-actions { grid-column: 1 / -1; }
+  .adm-shell .adm-booking-actions .button-release { flex: 1 1 auto; }
+  .adm-form-actions .button { flex: 1 1 auto; }
+}
+@media (max-width: 420px) {
+  .adm-shell .adm-sync { display: none; }
+}

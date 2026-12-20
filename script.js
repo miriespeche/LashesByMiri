@@ -504,428 +504,923 @@ const loadInitialData = async () => {
 };
 let adminCommandString = "";
 let adminOverlay = null;
-let adminBookingFilter = "upcoming";
 
-const adminToast = (msg) => {
+const adminToast = (msg, type = "") => {
   if (!adminOverlay) return;
   let el = document.getElementById("adminToast");
-  if (!el) { el = document.createElement("div"); el.id = "adminToast"; el.className = "admin-toast"; adminOverlay.appendChild(el); }
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "adminToast";
+    el.setAttribute("role", "status");
+    el.setAttribute("aria-live", "polite");
+    adminOverlay.appendChild(el);
+  }
+  el.className = `admin-toast${type ? " is-" + type : ""}`;
   el.textContent = msg;
-  el.classList.add("show");
+  requestAnimationFrame(() => el.classList.add("show"));
   clearTimeout(el._h);
-  el._h = setTimeout(() => el.classList.remove("show"), 2200);
+  el._h = setTimeout(() => el.classList.remove("show"), type === "error" ? 4200 : 2400);
+};
+
+// ==========================================================================
+// PANEL DE ADMINISTRACIÓN (MiriAdmin)
+// Secciones: Inicio · Turnos · Agenda · Horarios · Página · Ajustes.
+// Usa los mismos datos de siempre (bookedSlots, WORK_SLOTS, CUSTOM_WORK_DAYS, bloqueos).
+// ==========================================================================
+const STUDIOS = ["Monserrat", "José Marmol"];
+const DOW_FULL = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+const MONTHS_FULL = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+const SERVICE_SUGGESTIONS = ["Clásicas", "Volumen", "Híbridas", "Retoque", "Extensiones de pestañas"];
+
+const studioClassOf = (s) => isSameStudio(s, "Monserrat") ? "monserrat" : "jose-marmol";
+const dayKeyOf = (date) => `${date.getDate()}/${date.getMonth() + 1}/${date.getFullYear()}`;
+const isoOf = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+const dateFromIso = (iso) => { const [y, m, d] = String(iso).split("-").map(Number); return new Date(y, m - 1, d); };
+const longDate = (date) => `${DOW_FULL[date.getDay()]} ${date.getDate()} de ${MONTHS_FULL[date.getMonth()]}`;
+const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const slotMinutes = (t) => { const m = String(t ?? "").trim().match(/^(\d{1,2})[:.](\d{2})$/); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+const isClosedMarker = (arr) => Array.isArray(arr) && arr.some(s => /^\s*sin\b/i.test(String(s)));
+// Ordena y quita repetidos sin cambiar cómo está escrito cada horario (los turnos guardados lo usan tal cual)
+const cleanSlots = (arr) => {
+  const seen = new Set();
+  return (Array.isArray(arr) ? arr : [])
+    .map(s => String(s).trim())
+    .filter(s => { const m = slotMinutes(s); if (m === null || seen.has(m)) return false; seen.add(m); return true; })
+    .sort((a, b) => slotMinutes(a) - slotMinutes(b));
+};
+
+// Horarios que ven las clientas para un día y estudio (misma regla que la página de reservas)
+const effectiveSlots = (key, studio) => {
+  const custom = CUSTOM_WORK_DAYS[key];
+  if (Array.isArray(custom)) return { slots: custom, custom: true };
+  if (custom && custom[studio]) return { slots: custom[studio], custom: true };
+  return { slots: WORK_SLOTS[studio] || DEFAULT_SLOTS, custom: false };
+};
+// Pasa el formato viejo (lista para todos) a uno por estudio, sin cambiar lo que ven las clientas
+const customDayObject = (key) => {
+  const custom = CUSTOM_WORK_DAYS[key];
+  if (Array.isArray(custom)) return Object.fromEntries(STUDIOS.map(s => [s, [...custom]]));
+  return { ...(custom || {}) };
+};
+
+const getAllBookings = () => {
+  const b = JSON.parse(localStorage.getItem("bookedSlots") || "{}");
+  const all = [];
+  Object.keys(b).forEach(d => {
+    (b[d] || []).filter(x => x !== null && x !== undefined).forEach(booking => {
+      const isObj = typeof booking === "object";
+      const date = parseBookingDate(d);
+      const time = isObj ? booking.time : booking;
+      const mins = slotMinutes(time);
+      all.push({
+        d, date, time,
+        at: new Date(date.getFullYear(), date.getMonth(), date.getDate(), mins === null ? 0 : Math.floor(mins / 60), mins === null ? 0 : mins % 60),
+        studio: isObj ? (booking.studio || "Monserrat") : "Monserrat",
+        name: isObj ? (booking.name || "-") : "-",
+        service: isObj ? (booking.service || "") : "",
+        createdAt: isObj ? (booking.created_at || null) : null
+      });
+    });
+  });
+  return all.sort((x, y) => x.at - y.at);
+};
+
+const ADMIN_ICONS = {
+  inicio: '<path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z"/>',
+  turnos: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
+  agenda: '<rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/><circle cx="12" cy="15" r="1.3"/>',
+  horarios: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  pagina: '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+  ajustes: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'
+};
+const ADMIN_TABS = [
+  ["inicio", "Inicio"], ["turnos", "Turnos"], ["agenda", "Agenda"],
+  ["horarios", "Horarios"], ["pagina", "Página"], ["ajustes", "Ajustes"]
+];
+const studioOptions = (withAll) => (withAll ? '<option value="all">Todos los estudios</option>' : "") +
+  STUDIOS.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
+
+// Estado del panel y funciones que se completan al armarlo
+const adminUI = {
+  tab: "inicio",
+  filter: "upcoming",
+  studioFilter: "all",
+  search: "",
+  render: () => {}
+};
+
+// Editor de horarios con "chips": tocar la × quita un horario, el reloj agrega uno nuevo
+const mountSlotEditor = (host, initial) => {
+  let slots = cleanSlots(initial);
+  const render = () => {
+    host.innerHTML = `
+      <div class="adm-chips"></div>
+      <div class="adm-addslot">
+        <input type="time" step="900" aria-label="Nuevo horario">
+        <button type="button" class="button button-secondary">Agregar horario</button>
+      </div>`;
+    const chips = host.querySelector(".adm-chips");
+    if (!slots.length) chips.innerHTML = '<div class="adm-chips-empty">No hay horarios. Agregá uno con el reloj de abajo.</div>';
+    slots.forEach(t => {
+      const chip = document.createElement("div");
+      chip.className = "adm-chip";
+      chip.innerHTML = '<b></b><button type="button">&times;</button>';
+      chip.querySelector("b").textContent = t;
+      const remove = chip.querySelector("button");
+      remove.setAttribute("aria-label", `Quitar ${t}`);
+      remove.onclick = () => { slots = slots.filter(s => s !== t); render(); };
+      chips.appendChild(chip);
+    });
+    const input = host.querySelector("input");
+    const add = () => {
+      if (!input.value) { input.focus(); return; }
+      const mins = slotMinutes(input.value);
+      if (slots.some(s => slotMinutes(s) === mins)) { adminToast("Ese horario ya está en la lista"); return; }
+      slots = cleanSlots([...slots, input.value]);
+      render();
+      host.querySelector("input").focus();
+    };
+    host.querySelector(".adm-addslot button").onclick = add;
+    input.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } };
+  };
+  host.classList.add("adm-slots");
+  render();
+  return { get: () => slots.slice(), set: (arr) => { slots = cleanSlots(arr); render(); } };
+};
+
+const saveScheduleToCloud = async (okMessage = "Cambios guardados") => {
+  localStorage.setItem("miri_work_slots", JSON.stringify(WORK_SLOTS));
+  localStorage.setItem("miri_custom_days", JSON.stringify(CUSTOM_WORK_DAYS));
+  persistLockState();
+  if (!isCloudEnabled()) { adminToast("Guardado en este dispositivo"); return true; }
+  const ok = await cloudUpsert("page_changes", { id: "schedule", data: getSchedulePayload() });
+  adminToast(ok ? okMessage : "No se pudo guardar en la nube. Revisá la conexión y probá de nuevo.", ok ? "ok" : "error");
+  return ok;
 };
 
 const injectAdminUI = () => {
   if (document.getElementById("adminOverlay")) return;
+  const tabsHtml = ADMIN_TABS.map(([id, label]) => `
+    <button class="admin-tab" type="button" role="tab" data-tab="${id}" aria-selected="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true">${ADMIN_ICONS[id]}</svg><b>${label}</b>
+    </button>`).join("");
+
   const html = `
-    <div class="admin-overlay" id="adminOverlay">
-      <div class="admin-modal" role="dialog" aria-label="Panel de administración">
+    <div class="admin-overlay adm-shell" id="adminOverlay">
+      <div class="admin-modal" role="dialog" aria-modal="true" aria-label="Panel de administración">
         <header class="admin-head">
           <div>
-            <span class="admin-kicker">Panel de administración</span>
+            <span class="admin-kicker" id="admTodayLabel">Panel de administración</span>
             <h2>Hola, Miri</h2>
           </div>
-          <button class="admin-close" id="adminClose" type="button" aria-label="Cerrar panel">&times;</button>
+          <div class="adm-head-right">
+            <div class="adm-sync" id="admSync" role="status"></div>
+            <button class="admin-close" id="adminClose" type="button" aria-label="Cerrar panel">&times;</button>
+          </div>
         </header>
 
-        <nav class="admin-tabs" role="tablist">
-          <button class="admin-tab active" type="button" data-tab="turnos"><span>Turnos</span></button>
-          <button class="admin-tab" type="button" data-tab="dias"><span>Días</span></button>
-          <button class="admin-tab" type="button" data-tab="horarios"><span>Horarios</span></button>
-          <button class="admin-tab" type="button" data-tab="pagina"><span>Página</span></button>
-          <button class="admin-tab" type="button" data-tab="ajustes"><span>Ajustes</span></button>
-        </nav>
+        <div class="adm-main">
+          <nav class="admin-tabs" role="tablist" aria-label="Secciones del panel">${tabsHtml}</nav>
 
-        <div class="admin-body">
+          <div class="admin-body">
 
-          <!-- TURNOS -->
-          <section class="admin-pane active" data-pane="turnos">
-            <div class="admin-stats" id="adminStats"></div>
-            <div class="admin-segment" role="group" aria-label="Filtrar turnos">
-              <button type="button" class="active" id="adminFilterUpcoming">Próximos</button>
-              <button type="button" id="adminFilterAll">Todos</button>
-            </div>
-            <div class="admin-bookings" id="adminBookingsTable"></div>
-          </section>
-
-          <!-- DÍAS -->
-          <section class="admin-pane" data-pane="dias">
-            <div class="admin-card">
-              <h3>Calendario</h3>
-              <p class="admin-hint">Tocá un día para ver o cambiar sus horarios. Los días con puntito dorado tienen horarios especiales.</p>
-              <div class="calendar-wrapper admin-cal">
-                <div class="calendar-header">
-                  <button id="adminSchedulePrev" type="button" aria-label="Mes anterior">&lt;</button>
-                  <h2 id="adminScheduleMonth">Mes Año</h2>
-                  <button id="adminScheduleNext" type="button" aria-label="Mes siguiente">&gt;</button>
+            <!-- INICIO -->
+            <section class="admin-pane" data-pane="inicio">
+              <div class="adm-stats" id="admStats"></div>
+              <div class="adm-two">
+                <div class="admin-card">
+                  <h3>Próximo turno</h3>
+                  <div id="admNext"></div>
                 </div>
-                <div class="calendar-grid" id="adminScheduleGrid"></div>
+                <div class="admin-card">
+                  <h3>Accesos rápidos</h3>
+                  <div class="adm-quick">
+                    <button type="button" data-go="nuevo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Agregar un turno</button>
+                    <button type="button" data-go="agenda"><svg viewBox="0 0 24 24" aria-hidden="true">${ADMIN_ICONS.agenda}</svg>Cerrar o abrir un día</button>
+                    <button type="button" data-go="horarios"><svg viewBox="0 0 24 24" aria-hidden="true">${ADMIN_ICONS.horarios}</svg>Cambiar horarios</button>
+                    <button type="button" data-go="pagina"><svg viewBox="0 0 24 24" aria-hidden="true">${ADMIN_ICONS.pagina}</svg>Editar la página</button>
+                  </div>
+                </div>
               </div>
-            </div>
+              <div class="admin-card">
+                <h3>Turnos de hoy</h3>
+                <div id="admTodayList"></div>
+              </div>
+            </section>
 
-            <div class="admin-card">
-              <h3>Abrir o cerrar turnos</h3>
-              <div class="admin-lock-panel">
-                <p id="adminLockStatus" class="admin-lock-status"></p>
+            <!-- TURNOS -->
+            <section class="admin-pane" data-pane="turnos">
+              <div class="adm-toolbar">
+                <input type="search" id="admSearch" placeholder="Buscar por nombre o servicio" aria-label="Buscar turnos" autocomplete="off">
+                <select id="admStudioFilter" aria-label="Filtrar por estudio">${studioOptions(true)}</select>
+              </div>
+              <div class="adm-toolbar adm-toolbar-split">
+                <div class="admin-segment" role="group" aria-label="Qué turnos ver">
+                  <button type="button" data-filter="today">Hoy</button>
+                  <button type="button" data-filter="upcoming">Próximos</button>
+                  <button type="button" data-filter="past">Pasados</button>
+                  <button type="button" data-filter="all">Todos</button>
+                </div>
+                <div class="adm-actions">
+                  <button class="button button-primary" id="admNewBookingBtn" type="button">+ Agregar turno</button>
+                  <button class="button button-secondary" id="admExportCsv" type="button">Descargar lista</button>
+                </div>
+              </div>
+
+              <form class="admin-card adm-newbooking" id="admNewBooking" hidden autocomplete="off" novalidate>
+                <h3>Agregar un turno</h3>
+                <p class="admin-hint">Para turnos que te pidieron por WhatsApp, Instagram o en persona. Ese horario queda ocupado en la página.</p>
+                <div class="admin-grid">
+                  <div class="admin-field"><label for="admNbDate">Día</label><input type="date" id="admNbDate" required></div>
+                  <div class="admin-field"><label for="admNbTime">Hora</label><input type="time" id="admNbTime" step="900" required></div>
+                  <div class="admin-field"><label for="admNbStudio">Estudio</label><select id="admNbStudio">${studioOptions(false)}</select></div>
+                  <div class="admin-field"><label for="admNbName">Nombre de la clienta</label><input type="text" id="admNbName" maxlength="80" required></div>
+                  <div class="admin-field admin-span"><label for="admNbService">Servicio</label><input type="text" id="admNbService" list="admServiceList" maxlength="80" placeholder="Ej: Clásicas"></div>
+                </div>
+                <datalist id="admServiceList">${SERVICE_SUGGESTIONS.map(s => `<option value="${escapeHtml(s)}"></option>`).join("")}</datalist>
+                <div class="adm-form-actions">
+                  <button class="button button-primary" type="submit">Guardar turno</button>
+                  <button class="button button-secondary" type="button" id="admNbCancel">Cancelar</button>
+                </div>
+              </form>
+
+              <div class="adm-count" id="admCount"></div>
+              <div class="admin-bookings" id="adminBookingsTable"></div>
+            </section>
+
+            <!-- AGENDA -->
+            <section class="admin-pane" data-pane="agenda">
+              <div class="adm-agenda">
+                <div class="admin-card adm-cal-card">
+                  <div class="adm-cal-head">
+                    <button type="button" id="admCalPrev" aria-label="Mes anterior">&#8249;</button>
+                    <div id="admCalMonth"></div>
+                    <button type="button" id="admCalNext" aria-label="Mes siguiente">&#8250;</button>
+                  </div>
+                  <div class="adm-cal-grid" id="admCalGrid"></div>
+                  <div class="adm-legend">
+                    <div><i class="lg-booked"></i>Con turnos</div>
+                    <div><i class="lg-custom"></i>Horario especial</div>
+                    <div><i class="lg-closed"></i>Cerrado</div>
+                  </div>
+                </div>
+                <div class="admin-card adm-day" id="admDay"></div>
+              </div>
+
+              <div class="admin-card">
+                <h3>Mes completo</h3>
+                <p class="admin-hint">Cerrá un mes entero cuando no quieras recibir reservas (vacaciones, por ejemplo). Después podés habilitar días sueltos desde el calendario.</p>
+                <p id="admMonthStatus" class="admin-lock-status"></p>
                 <div class="admin-lock-actions">
-                  <button class="button button-primary" id="adminCloseMonth" type="button">Cerrar todos los turnos del mes</button>
-                  <button class="button button-secondary" id="adminOpenMonth" type="button">Abrir mes completo</button>
-                  <button class="button button-secondary" id="adminToggleDay" type="button">Desbloquear día seleccionado</button>
-                  <button class="button button-secondary" id="adminToggleDefault" type="button">Cerrar todos los meses por defecto</button>
-                </div>
-                <p class="admin-lock-help">Con el mes cerrado, las clientas no pueden reservar ningún día. Elegí un día en el calendario y tocá "Desbloquear" para habilitarlo.</p>
-              </div>
-            </div>
-
-            <div class="admin-card">
-              <h3>Horarios de este día</h3>
-              <p class="admin-hint">Escribí los horarios separados por coma. Si lo dejás vacío, se usan los horarios de siempre. Para cerrar solo este día escribí: <b>Sin horarios</b>.</p>
-              <div class="admin-grid">
-                <div class="admin-field">
-                  <label for="adminCustomSlotStudio">Estudio</label>
-                  <select id="adminCustomSlotStudio">
-                    <option value="Monserrat">Monserrat</option>
-                    <option value="José Marmol">José Marmol</option>
-                  </select>
-                </div>
-                <div class="admin-field"><label for="adminCustomDate">Día elegido</label><input type="date" id="adminCustomDate"></div>
-                <div class="admin-field admin-span"><label for="adminCustomSlots">Horarios</label><input type="text" id="adminCustomSlots" placeholder="Ej: 10:00, 11:00, 12:30"></div>
-              </div>
-              <button class="button button-primary admin-save" id="adminSaveCustomDay" type="button">Guardar horarios del día</button>
-            </div>
-          </section>
-
-          <!-- HORARIOS -->
-          <section class="admin-pane" data-pane="horarios">
-            <div class="admin-card">
-              <h3>Horarios de siempre</h3>
-              <p class="admin-hint">Son los horarios que se ofrecen todos los días, salvo los que cambies en la pestaña Días. Escribilos separados por coma (ej: 09:00, 10:30, 14:00).</p>
-              <div class="admin-grid">
-                <div class="admin-field">
-                  <label for="adminWorkSlotStudio">Estudio</label>
-                  <select id="adminWorkSlotStudio">
-                    <option value="Monserrat">Monserrat</option>
-                    <option value="José Marmol">José Marmol</option>
-                  </select>
-                </div>
-                <div class="admin-field">
-                  <label for="adminWorkSlots">Horarios</label>
-                  <input type="text" id="adminWorkSlots" placeholder="09:00, 10:00, 11:00...">
+                  <button class="button button-primary" id="admCloseMonth" type="button">Cerrar todo el mes</button>
+                  <button class="button button-secondary" id="admOpenMonth" type="button">Abrir todo el mes</button>
+                  <button class="button button-secondary" id="admToggleDefault" type="button"></button>
                 </div>
               </div>
-              <button class="button button-primary admin-save" id="adminSaveSlots" type="button">Guardar horarios</button>
-            </div>
-          </section>
+            </section>
 
-          <!-- PÁGINA -->
-          <section class="admin-pane" data-pane="pagina">
-            <div class="admin-card">
-              <h3>Editar la página</h3>
-              <p class="admin-hint">Cambiá textos, precios y fotos directamente sobre la página. Tocá lo que quieras modificar, escribí y después apretá <b>Guardar</b> arriba.</p>
-              <button class="button button-primary admin-save" id="adminEnableEdit" type="button">Activar modo edición</button>
-            </div>
-          </section>
+            <!-- HORARIOS -->
+            <section class="admin-pane" data-pane="horarios">
+              <p class="admin-hint adm-intro">Estos son los horarios que se ofrecen todos los días. Para cambiar solo un día puntual, usá la sección <b>Agenda</b>.</p>
+              <div class="adm-two" id="admWeeklySlots"></div>
+            </section>
 
-          <!-- AJUSTES -->
-          <section class="admin-pane" data-pane="ajustes">
-            <div class="admin-card">
-              <h3>Datos de contacto</h3>
-              <div class="admin-grid">
-                <div class="admin-field"><label for="adminWaNumber">WhatsApp</label><input type="text" id="adminWaNumber" inputmode="tel"></div>
-                <div class="admin-field"><label for="adminMpLink">Alias para transferencias</label><input type="text" id="adminMpLink"></div>
+            <!-- PÁGINA -->
+            <section class="admin-pane" data-pane="pagina">
+              <div class="admin-card">
+                <h3>Editar textos, precios y fotos</h3>
+                <p class="admin-hint">Se activa el modo edición sobre la página: tocá un texto para cambiarlo o una foto para reemplazarla, y al terminar apretá <b>Guardar</b> en la barra de arriba.</p>
+                <button class="button button-primary admin-save" id="adminEnableEdit" type="button">Activar modo edición en esta página</button>
               </div>
-              <button class="button button-primary admin-save" id="adminSaveConfig" type="button">Guardar</button>
-            </div>
-
-            <div class="admin-card">
-              <h3>Sesión</h3>
-              <p class="admin-hint" id="adminSessionInfo">Sesión iniciada.</p>
-              <button class="button button-secondary admin-save" id="adminLogout" type="button">Cerrar sesión</button>
-            </div>
-
-            <details class="admin-card admin-advanced">
-              <summary>Opciones avanzadas</summary>
-              <p class="admin-hint">Solo para uso técnico. No hace falta tocar esto en el día a día.</p>
-              <div class="admin-lock-actions">
-                <button class="button button-secondary" id="adminSyncFromCloud" type="button">Actualizar desde la nube</button>
-                <button class="button button-secondary" id="adminDownloadChanges" type="button">Descargar copia de seguridad</button>
-                <button class="button admin-danger" id="adminResetLocal" type="button">Borrar datos de este dispositivo</button>
+              <div class="admin-card">
+                <h3>Ir a otra página</h3>
+                <p class="admin-hint">El modo edición cambia la página en la que estás. Elegí cuál querés editar:</p>
+                <div class="adm-pages" id="admPages"></div>
               </div>
-              <h4 class="admin-sub">Conexión a la nube</h4>
-              <div class="admin-grid">
-                <div class="admin-field"><label for="adminSupabaseUrl">URL</label><input type="text" id="adminSupabaseUrl"></div>
-                <div class="admin-field"><label for="adminSupabaseKey">Clave pública</label><input type="text" id="adminSupabaseKey"></div>
+              <div class="admin-card adm-note">
+                <h3>Decoración navideña</h3>
+                <p class="admin-hint">La nieve, las luces y el saludo de fiestas aparecen solos del 1 de diciembre al 6 de enero y se van solos. No hace falta hacer nada.</p>
               </div>
-              <button class="button button-secondary admin-save" id="adminSaveCloudConfig" type="button">Guardar conexión</button>
-            </details>
-          </section>
+            </section>
 
+            <!-- AJUSTES -->
+            <section class="admin-pane" data-pane="ajustes">
+              <div class="admin-card">
+                <h3>Datos de contacto</h3>
+                <div class="admin-grid">
+                  <div class="admin-field"><label for="adminWaNumber">WhatsApp (con código de país, sin +)</label><input type="text" id="adminWaNumber" inputmode="tel" autocomplete="off"></div>
+                  <div class="admin-field"><label for="adminMpLink">Alias para transferencias</label><input type="text" id="adminMpLink" autocomplete="off"></div>
+                </div>
+                <div class="adm-form-actions">
+                  <button class="button button-primary" id="adminSaveConfig" type="button">Guardar datos</button>
+                  <a class="button button-secondary" id="admTestWa" href="#" target="_blank" rel="noopener noreferrer">Probar WhatsApp</a>
+                </div>
+              </div>
+
+              <form class="admin-card" id="admPasswordForm" autocomplete="off" novalidate>
+                <h3>Cambiar contraseña</h3>
+                <div class="admin-grid">
+                  <div class="admin-field"><label for="admNewPass">Nueva contraseña</label><input type="password" id="admNewPass" autocomplete="new-password" minlength="8"></div>
+                  <div class="admin-field"><label for="admNewPass2">Repetir contraseña</label><input type="password" id="admNewPass2" autocomplete="new-password" minlength="8"></div>
+                </div>
+                <p class="admin-hint adm-small">Mínimo 8 caracteres. Usá una que no uses en otro lado.</p>
+                <button class="button button-primary" type="submit">Cambiar contraseña</button>
+              </form>
+
+              <div class="admin-card">
+                <h3>Sesión</h3>
+                <p class="admin-hint" id="adminSessionInfo">Sesión iniciada.</p>
+                <button class="button button-secondary" id="adminLogout" type="button">Cerrar sesión</button>
+              </div>
+
+              <details class="admin-card admin-advanced">
+                <summary>Opciones avanzadas</summary>
+                <p class="admin-hint">Solo para uso técnico. No hace falta tocar esto en el día a día.</p>
+                <div class="admin-lock-actions">
+                  <button class="button button-secondary" id="adminSyncFromCloud" type="button">Actualizar desde la nube</button>
+                  <button class="button button-secondary" id="adminDownloadChanges" type="button">Descargar copia de seguridad</button>
+                  <button class="button admin-danger" id="adminResetLocal" type="button">Borrar datos de este dispositivo</button>
+                </div>
+                <h4 class="admin-sub">Conexión a la nube</h4>
+                <div class="admin-grid">
+                  <div class="admin-field"><label for="adminSupabaseUrl">URL</label><input type="text" id="adminSupabaseUrl"></div>
+                  <div class="admin-field"><label for="adminSupabaseKey">Clave pública</label><input type="text" id="adminSupabaseKey"></div>
+                </div>
+                <button class="button button-secondary admin-save" id="adminSaveCloudConfig" type="button">Guardar conexión</button>
+              </details>
+            </section>
+
+          </div>
         </div>
       </div>
     </div>
   `;
-  document.body.insertAdjacentHTML('beforeend', html);
+  document.body.insertAdjacentHTML("beforeend", html);
   adminOverlay = document.getElementById("adminOverlay");
-  document.getElementById("adminClose").onclick = () => adminOverlay.style.display = "none";
-  const setAdminTab = (name) => {
-    adminOverlay.querySelectorAll(".admin-tab").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
-    adminOverlay.querySelectorAll(".admin-pane").forEach(p => p.classList.toggle("active", p.dataset.pane === name));
-    if (name === "turnos") renderAdminBookings();
-    adminOverlay.querySelector(".admin-body").scrollTop = 0;
-  };
-  adminOverlay.querySelectorAll(".admin-tab").forEach(b => b.onclick = () => setAdminTab(b.dataset.tab));
-  // Nota: a propósito NO se cierra al tocar afuera del panel. En el celular hay una franja
-  // de fondo visible arriba del panel que se corre cuando aparece el teclado, y un toque ahí
-  // (por ejemplo al editar un horario) cerraba el panel sin querer. Se cierra solo con la X.
-  document.getElementById("adminFilterUpcoming").onclick = () => { adminBookingFilter = "upcoming"; renderAdminBookings(); };
-  document.getElementById("adminFilterAll").onclick = () => { adminBookingFilter = "all"; renderAdminBookings(); };
-  document.getElementById("adminEnableEdit").onclick = () => { adminOverlay.style.display = "none"; enableVisualEditing(); };
-  document.getElementById("adminSaveCloudConfig").onclick = () => {
-    localStorage.setItem("miri_supabase_url", document.getElementById("adminSupabaseUrl").value.trim());
-    localStorage.setItem("miri_supabase_key", document.getElementById("adminSupabaseKey").value.trim());
-    location.reload();
-  };
-  document.getElementById("adminSyncFromCloud").onclick = () => syncWithCloud(true);
-  document.getElementById("adminLogout").onclick = () => {
-    adminSignOut();
-    adminOverlay.style.display = "none";
-    // Se vuelven a bajar los turnos como visitante (sin nombres)
-    syncWithCloud().catch(() => {});
-  };
-  document.getElementById("adminResetLocal").onclick = () => { if(confirm("¿Borrar todo?")) { localStorage.clear(); location.reload(); } };
-  document.getElementById("adminSaveConfig").onclick = () => {
-    const wa = sanitizeWhatsapp(document.getElementById("adminWaNumber").value);
-    const mp = document.getElementById("adminMpLink").value.trim();
-    if(wa) localStorage.setItem("miri_wa_number", wa);
-    if(mp) localStorage.setItem("miri_mp_link", mp);
-    if(isCloudEnabled()) cloudUpsert("config", {id:1, wa:wa||WHATSAPP_NUMBER, mp:mp||BANK_ALIAS}).then(() => location.reload());
-    else location.reload();
-  };
-  document.getElementById("adminSaveSlots").onclick = () => {
-    const studio = document.getElementById("adminWorkSlotStudio").value;
-    const slotsRaw = document.getElementById("adminWorkSlots").value.trim();
-    if(slotsRaw) {
-      const slotsArr = slotsRaw.split(",").map(s => s.trim()).filter(s => s !== "");
-      if(slotsArr.length > 0) {
-        WORK_SLOTS[studio] = slotsArr;
-        localStorage.setItem("miri_work_slots", JSON.stringify(WORK_SLOTS));
-        
-        const btn = document.getElementById("adminSaveSlots");
-        const oldText = btn.textContent;
-        btn.textContent = "¡Guardado!";
-        btn.style.background = "#48bb78";
-        
-        if(isCloudEnabled()) {
-          cloudUpsert("page_changes", {id:"schedule", data:getSchedulePayload()}).then(ok => {
-            setTimeout(() => { btn.textContent = oldText; btn.style.background = "#d98aa7"; }, 2000);
-            if(!ok) alert("Error al guardar en la nube, pero quedó localmente.");
-          });
-        } else {
-          setTimeout(() => { btn.textContent = oldText; btn.style.background = "#d98aa7"; }, 2000);
-        }
-      }
-    }
-  };
-  document.getElementById("adminSaveCustomDay").onclick = () => {
-    const studio = document.getElementById("adminCustomSlotStudio").value;
-    const rawDate = document.getElementById("adminCustomDate").value;
-    if(!rawDate) return alert("Selecciona una fecha");
-    const [y, m, d] = rawDate.split("-");
-    const dStr = `${parseInt(d)}/${parseInt(m)}/${y}`;
-    const rawSlots = document.getElementById("adminCustomSlots").value.trim();
-    
-    const newCustomDays = {...CUSTOM_WORK_DAYS};
-    if(!newCustomDays[dStr]) newCustomDays[dStr] = {};
-    
-    if(Array.isArray(newCustomDays[dStr])) {
-      const oldSlots = newCustomDays[dStr];
-      newCustomDays[dStr] = { "Monserrat": oldSlots, "José Marmol": [...DEFAULT_SLOTS] };
-    }
+  const $ = (id) => document.getElementById(id);
 
-    if(!rawSlots) {
-      delete newCustomDays[dStr][studio];
-      if(Object.keys(newCustomDays[dStr]).length === 0) delete newCustomDays[dStr];
-    } else {
-      newCustomDays[dStr][studio] = rawSlots.split(",").map(s => s.trim()).filter(s => s !== "");
-    }
-    
-    localStorage.setItem("miri_custom_days", JSON.stringify(newCustomDays));
-    CUSTOM_WORK_DAYS = newCustomDays;
-    
-    const btn = document.getElementById("adminSaveCustomDay");
-    const oldText = btn.textContent;
-    btn.textContent = "¡Día Guardado!";
-    btn.style.background = "#48bb78";
-    
-    renderScheduleCal(); // Refrescar el mini-calendario del admin
+  // ---------- Navegación ----------
+  const closePanel = () => { adminOverlay.style.display = "none"; document.documentElement.classList.remove("adm-open"); };
+  $("adminClose").onclick = closePanel;
+  // A propósito NO se cierra al tocar afuera: en el celular un toque fuera del panel lo cerraba sin querer.
+  adminOverlay.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.target.closest("input, select, textarea")) closePanel(); });
 
-    if(isCloudEnabled()) {
-      cloudUpsert("page_changes", {id:"schedule", data:getSchedulePayload()}).then(ok => {
-        setTimeout(() => { btn.textContent = oldText; btn.style.background = "#4a5568"; }, 2000);
-        if(!ok) alert("Error al guardar en la nube.");
-      });
-    } else {
-      setTimeout(() => { btn.textContent = oldText; btn.style.background = "#4a5568"; }, 2000);
-    }
-  };
-  document.getElementById("adminDownloadChanges").onclick = () => {
-    const data = { 
-      config: { 
-        wa: WHATSAPP_NUMBER, 
-        mp: BANK_ALIAS,
-        supabase_url: SUPABASE_URL,
-        supabase_key: SUPABASE_KEY
-      }, 
-      // Sin nombres de clientas: este archivo suele subirse al repositorio público
-      bookings: Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem("bookedSlots") || "{}")).map(([day, list]) => [
-        day, (Array.isArray(list) ? list : []).map(item => (item && typeof item === "object") ? { ...item, name: "-" } : item)
-      ])), 
-      schedule: getSchedulePayload(),
-      changes: {} 
-    };
-    ['inicio', 'servicios', 'galeria', 'opiniones', 'contacto', 'reservar', 'global'].forEach(p => { 
-      const s = localStorage.getItem(`miri_changes_${p}`); 
-      if(s) data.changes[p] = JSON.parse(s); 
+  const setTab = (name) => {
+    adminUI.tab = name;
+    adminOverlay.querySelectorAll(".admin-tab").forEach(b => {
+      const on = b.dataset.tab === name;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
     });
-    const a = document.createElement("a"); 
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type:"application/json"})); 
-    a.download = "miri_data.json"; 
-    a.click();
+    adminOverlay.querySelectorAll(".admin-pane").forEach(p => p.classList.toggle("active", p.dataset.pane === name));
+    adminOverlay.querySelector(".admin-body").scrollTop = 0;
+    renderAdminBookings();
+  };
+  adminUI.setTab = setTab;
+  adminOverlay.querySelectorAll(".admin-tab").forEach(b => b.onclick = () => setTab(b.dataset.tab));
+
+  adminUI.setSync = (state) => {
+    const el = $("admSync");
+    if (!el) return;
+    const map = { syncing: ["Actualizando…", "is-syncing"], ok: ["Datos al día", "is-ok"], off: ["Sin conexión a la nube", "is-off"] };
+    const [text, cls] = map[state] || map.ok;
+    el.textContent = text;
+    el.className = `adm-sync ${cls}`;
   };
 
-  const monthEl = document.getElementById("adminScheduleMonth");
-  const grid = document.getElementById("adminScheduleGrid");
-  const dateInput = document.getElementById("adminCustomDate");
-  const slotsInput = document.getElementById("adminCustomSlots");
-  let curr = new Date();
-  let selected = null;
+  // ---------- Inicio ----------
+  adminOverlay.querySelectorAll("[data-go]").forEach(btn => btn.onclick = () => {
+    const go = btn.dataset.go;
+    if (go === "nuevo") { setTab("turnos"); openNewBooking(); }
+    else setTab(go);
+  });
 
-  const toKey = (date) => `${date.getDate()}/${date.getMonth() + 1}/${date.getFullYear()}`;
-  const toDateInput = (date) => {
-    const y = `${date.getFullYear()}`;
-    const m = `${date.getMonth() + 1}`.padStart(2, "0");
-    const d = `${date.getDate()}`.padStart(2, "0");
-    return `${y}-${m}-${d}`;
-  };
+  const renderHome = () => {
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const tomorrow = new Date(today); tomorrow.setDate(today.getDate() + 1);
+    const weekEnd = new Date(today); weekEnd.setDate(today.getDate() + 7);
+    const all = getAllBookings();
+    const same = (a, b) => a.getTime() === b.getTime();
+    const upcoming = all.filter(r => r.date >= today);
+    const stats = [
+      [all.filter(r => same(r.date, today)).length, "Hoy"],
+      [all.filter(r => same(r.date, tomorrow)).length, "Mañana"],
+      [upcoming.filter(r => r.date < weekEnd).length, "Próximos 7 días"],
+      [upcoming.length, "Próximos en total"]
+    ];
+    $("admStats").innerHTML = stats.map(([n, label]) => `<div class="admin-stat"><strong>${n}</strong><span>${label}</span></div>`).join("");
 
-  const selectDay = (date) => {
-    selected = date;
-    const key = toKey(date);
-    dateInput.value = toDateInput(date);
-    const studio = document.getElementById("adminCustomSlotStudio").value;
-    let custom = CUSTOM_WORK_DAYS[key];
-    
-    // Compatibilidad
-    if (Array.isArray(custom)) {
-      custom = { "Monserrat": custom, "José Marmol": [...DEFAULT_SLOTS] };
+    const now = new Date();
+    const next = all.find(r => r.at >= now);
+    const nextEl = $("admNext");
+    if (!next) {
+      nextEl.innerHTML = '<div class="admin-empty">No hay turnos próximos.</div>';
+    } else {
+      const inDays = Math.round((next.date - today) / 86400000);
+      const when = inDays === 0 ? "Hoy" : inDays === 1 ? "Mañana" : capitalize(longDate(next.date));
+      nextEl.innerHTML = `
+        <div class="adm-next">
+          <div class="adm-next-time"></div>
+          <div class="adm-next-info"><b class="adm-next-name"></b><div class="adm-next-meta"></div></div>
+        </div>`;
+      nextEl.querySelector(".adm-next-time").textContent = next.time;
+      nextEl.querySelector(".adm-next-name").textContent = next.name === "-" ? "Turno reservado" : next.name;
+      nextEl.querySelector(".adm-next-meta").textContent = `${when} · ${next.studio}${next.service ? " · " + next.service : ""}`;
     }
-    
-    const studioSlots = custom ? custom[studio] : null;
-    slotsInput.value = Array.isArray(studioSlots) ? studioSlots.join(", ") : "";
-    renderScheduleCal();
-    if (typeof refreshLockUI === "function") refreshLockUI();
+
+    const todayList = $("admTodayList");
+    const todays = all.filter(r => same(r.date, today));
+    todayList.innerHTML = "";
+    if (!todays.length) todayList.innerHTML = '<div class="admin-empty">Hoy no hay turnos.</div>';
+    todays.forEach(r => todayList.appendChild(bookingCard(r, { compact: true })));
   };
 
-  document.getElementById("adminWorkSlotStudio").onchange = () => {
-    const studio = document.getElementById("adminWorkSlotStudio").value;
-    document.getElementById("adminWorkSlots").value = (WORK_SLOTS[studio] || []).join(", ");
-  };
-
-  document.getElementById("adminCustomSlotStudio").onchange = () => {
-    if (selected) selectDay(selected);
-  };
-
-  const renderScheduleCal = () => {
-    if(!grid || !monthEl) return;
-    grid.innerHTML = "";
-    monthEl.textContent = new Intl.DateTimeFormat("es-ES", {month:"long", year:"numeric"}).format(curr);
-    ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"].forEach(d => { const h = document.createElement("div"); h.className="calendar-day-head"; h.textContent=d; grid.appendChild(h); });
-    const first = new Date(curr.getFullYear(), curr.getMonth(), 1).getDay();
-    const last = new Date(curr.getFullYear(), curr.getMonth() + 1, 0).getDate();
-    for(let i=0; i<first; i++) grid.appendChild(document.createElement("div")).className="calendar-day empty";
-    for(let i=1; i<=last; i++) {
-      const cell = document.createElement("div");
-      cell.className = "calendar-day";
-      cell.textContent = i;
-      const date = new Date(curr.getFullYear(), curr.getMonth(), i);
-      if(selected && date.toDateString() === selected.toDateString()) cell.classList.add("selected");
-      const key = toKey(date);
-      if(CUSTOM_WORK_DAYS[key]) {
-        const indicator = document.createElement("div");
-        indicator.className = "day-indicator";
-        indicator.innerHTML = '<span class="dot-indicator" style="background: var(--gold);"></span>';
-        cell.appendChild(indicator);
+  // ---------- Turnos ----------
+  const bookingCard = (r, { compact = false } = {}) => {
+    let created = "";
+    if (r.createdAt) {
+      const c = new Date(r.createdAt);
+      if (!isNaN(c)) created = `Reservó el ${c.getDate()}/${c.getMonth() + 1} a las ${c.getHours()}:${String(c.getMinutes()).padStart(2, "0")}`;
+    }
+    const card = document.createElement("div");
+    card.className = `admin-booking${compact ? " is-compact" : ""}`;
+    card.innerHTML = `
+      <div class="admin-booking-time">${escapeHtml(r.time)}</div>
+      <div class="admin-booking-info">
+        <strong>${escapeHtml(r.name === "-" ? "Sin nombre" : r.name)}</strong>
+        <span>${r.service ? escapeHtml(r.service) + " · " : ""}<em class="adm-studio ${studioClassOf(r.studio)}">${escapeHtml(r.studio)}</em></span>
+        ${created && !compact ? `<small>${escapeHtml(created)}</small>` : ""}
+      </div>
+      <div class="adm-booking-actions">
+        <button class="adm-icon-btn" type="button" data-act="copy" aria-label="Copiar datos del turno" title="Copiar">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
+        </button>
+        <button class="button-release" type="button" data-act="release">Liberar</button>
+      </div>`;
+    card.querySelector('[data-act="copy"]').onclick = async () => {
+      const text = `Turno ${capitalize(longDate(r.date))} (${r.d}) a las ${r.time} · ${r.studio}${r.service ? " · " + r.service : ""}${r.name !== "-" ? " · " + r.name : ""}`;
+      try { await navigator.clipboard.writeText(text); adminToast("Datos copiados"); }
+      catch (e) { adminToast("No se pudo copiar", "error"); }
+    };
+    card.querySelector('[data-act="release"]').onclick = () => {
+      const who = r.name === "-" ? "este horario" : r.name;
+      if (confirm(`¿Liberar el turno de ${who} (${r.d} a las ${r.time}, ${r.studio})? Quedará disponible para reservar.`)) {
+        window.releaseSlot(r.d, r.time, r.studio);
       }
-      if (isMonthClosed(date)) cell.classList.add(UNLOCKED_DAYS[key] ? "day-unlocked" : "day-locked");
-      cell.onclick = () => selectDay(date);
+    };
+    return card;
+  };
+
+  const filteredBookings = () => {
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const q = adminUI.search.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    let rows = getAllBookings();
+    if (adminUI.filter === "today") rows = rows.filter(r => r.date.getTime() === today.getTime());
+    else if (adminUI.filter === "upcoming") rows = rows.filter(r => r.date >= today);
+    else if (adminUI.filter === "past") rows = rows.filter(r => r.date < today).reverse();
+    else rows = rows.reverse();
+    if (adminUI.studioFilter !== "all") rows = rows.filter(r => isSameStudio(r.studio, adminUI.studioFilter));
+    if (q) rows = rows.filter(r => `${r.name} ${r.service} ${r.d}`.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").includes(q));
+    return rows;
+  };
+
+  const renderTurnos = () => {
+    adminOverlay.querySelectorAll("[data-filter]").forEach(b => b.classList.toggle("active", b.dataset.filter === adminUI.filter));
+    const rows = filteredBookings();
+    const list = $("adminBookingsTable");
+    $("admCount").textContent = rows.length ? `${rows.length} turno${rows.length === 1 ? "" : "s"}` : "";
+    list.innerHTML = "";
+    if (!rows.length) {
+      const empty = { today: "Hoy no hay turnos.", upcoming: "No hay turnos próximos.", past: "No hay turnos pasados.", all: "Todavía no hay turnos." }[adminUI.filter];
+      list.innerHTML = `<div class="admin-empty">${adminUI.search || adminUI.studioFilter !== "all" ? "No hay turnos que coincidan con la búsqueda." : empty}</div>`;
+      return;
+    }
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    let lastDay = "";
+    rows.forEach(r => {
+      if (r.d !== lastDay) {
+        lastDay = r.d;
+        const head = document.createElement("div");
+        head.className = "admin-day-head";
+        head.textContent = `${r.date.getTime() === today.getTime() ? "Hoy · " : ""}${longDate(r.date)}`;
+        list.appendChild(head);
+      }
+      list.appendChild(bookingCard(r));
+    });
+  };
+
+  adminOverlay.querySelectorAll("[data-filter]").forEach(b => b.onclick = () => { adminUI.filter = b.dataset.filter; renderTurnos(); });
+  $("admSearch").oninput = (e) => { adminUI.search = e.target.value; renderTurnos(); };
+  $("admStudioFilter").onchange = (e) => { adminUI.studioFilter = e.target.value; renderTurnos(); };
+
+  const newForm = $("admNewBooking");
+  const openNewBooking = (date) => {
+    newForm.hidden = false;
+    $("admNbDate").value = isoOf(date || new Date());
+    $("admNbName").focus();
+    newForm.scrollIntoView({ block: "start", behavior: "smooth" });
+  };
+  adminUI.openNewBooking = openNewBooking;
+  $("admNewBookingBtn").onclick = () => (newForm.hidden ? openNewBooking() : (newForm.hidden = true));
+  $("admNbCancel").onclick = () => { newForm.reset(); newForm.hidden = true; };
+  newForm.onsubmit = async (e) => {
+    e.preventDefault();
+    const iso = $("admNbDate").value;
+    const time = $("admNbTime").value;
+    const studio = $("admNbStudio").value;
+    const name = $("admNbName").value.trim().slice(0, 80);
+    const service = $("admNbService").value.trim().slice(0, 80) || "extensiones de pestañas";
+    if (!iso || !time || !name) { adminToast("Completá día, hora y nombre", "error"); return; }
+    const dStr = dayKeyOf(dateFromIso(iso));
+    if (getAllBookings().some(r => r.d === dStr && slotMinutes(r.time) === slotMinutes(time) && isSameStudio(r.studio, studio))) {
+      adminToast("Ese horario ya está ocupado", "error");
+      return;
+    }
+    const submit = newForm.querySelector('[type="submit"]');
+    submit.disabled = true;
+    try {
+      if (isCloudEnabled()) {
+        const result = await cloudInsertBooking({
+          id: getBookingCloudId(dStr, time, studio),
+          date: dStr,
+          time,
+          service: encodeBookingCloudMeta(service, studio, name)
+        });
+        if (result === "taken") { adminToast("Ese horario ya está ocupado", "error"); await syncBookingsFromCloud(); return; }
+        if (result !== "ok") { adminToast("No se pudo guardar en la nube. Probá de nuevo.", "error"); return; }
+      }
+      const b = JSON.parse(localStorage.getItem("bookedSlots") || "{}");
+      if (!b[dStr]) b[dStr] = [];
+      b[dStr].push({ time, studio, name, service, created_at: new Date().toISOString() });
+      localStorage.setItem("bookedSlots", JSON.stringify(b));
+      newForm.reset();
+      newForm.hidden = true;
+      adminToast("Turno agregado", "ok");
+      renderAdminBookings();
+      if (window.__miriRenderCal) window.__miriRenderCal();
+    } finally {
+      submit.disabled = false;
+    }
+  };
+
+  // Lista para Excel / Google Sheets (separada por punto y coma)
+  const csvCell = (v) => {
+    let s = String(v ?? "");
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; // evita fórmulas al abrir en Excel
+    return `"${s.replace(/"/g, '""')}"`;
+  };
+  $("admExportCsv").onclick = () => {
+    const rows = filteredBookings();
+    if (!rows.length) { adminToast("No hay turnos para descargar"); return; }
+    const lines = [["Fecha", "Día", "Hora", "Estudio", "Clienta", "Servicio", "Reservado"].map(csvCell).join(";")];
+    rows.forEach(r => lines.push([r.d, DOW_FULL[r.date.getDay()], r.time, r.studio, r.name, r.service, r.createdAt ? new Date(r.createdAt).toLocaleString("es-AR") : ""].map(csvCell).join(";")));
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" }));
+    a.download = `turnos-${isoOf(new Date())}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+
+  // ---------- Agenda ----------
+  const agenda = { month: new Date(), day: new Date(), studio: STUDIOS[0], editor: null };
+  agenda.month.setDate(1);
+  agenda.day.setHours(0, 0, 0, 0);
+
+  const renderCalendar = () => {
+    const grid = $("admCalGrid");
+    const m = agenda.month;
+    $("admCalMonth").textContent = capitalize(`${MONTHS_FULL[m.getMonth()]} ${m.getFullYear()}`);
+    const counts = {};
+    getAllBookings().forEach(r => { counts[r.d] = (counts[r.d] || 0) + 1; });
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    grid.innerHTML = ["D", "L", "M", "M", "J", "V", "S"].map(d => `<div class="adm-cal-dow">${d}</div>`).join("");
+    const first = new Date(m.getFullYear(), m.getMonth(), 1).getDay();
+    const last = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
+    for (let i = 0; i < first; i++) grid.insertAdjacentHTML("beforeend", '<div class="adm-cal-empty"></div>');
+    for (let i = 1; i <= last; i++) {
+      const date = new Date(m.getFullYear(), m.getMonth(), i);
+      const key = dayKeyOf(date);
+      const cell = document.createElement("button");
+      cell.type = "button";
+      cell.className = "adm-cal-day";
+      const closedAll = STUDIOS.every(s => isClosedMarker(effectiveSlots(key, s).slots));
+      if (date < today) cell.classList.add("is-past");
+      if (date.getTime() === today.getTime()) cell.classList.add("is-today");
+      if (date.getTime() === agenda.day.getTime()) cell.classList.add("is-selected");
+      if (CUSTOM_WORK_DAYS[key] && !closedAll) cell.classList.add("has-custom");
+      if (isDayLocked(date) || closedAll) cell.classList.add("is-closed");
+      cell.innerHTML = `<b>${i}</b>${counts[key] ? `<i class="adm-cal-count">${counts[key]}</i>` : ""}`;
+      cell.setAttribute("aria-label", `${longDate(date)}${counts[key] ? `, ${counts[key]} turno${counts[key] === 1 ? "" : "s"}` : ""}`);
+      cell.onclick = () => { agenda.day = date; renderCalendar(); renderDay(); };
       grid.appendChild(cell);
     }
   };
 
-  const lockStatusEl = document.getElementById("adminLockStatus");
-  const monthLabel = () => new Intl.DateTimeFormat("es-ES", {month: "long", year: "numeric"}).format(curr);
+  const renderDay = () => {
+    const host = $("admDay");
+    const date = agenda.day;
+    const key = dayKeyOf(date);
+    const locked = isDayLocked(date);
+    const monthClosed = isMonthClosed(date);
+    const { slots, custom } = effectiveSlots(key, agenda.studio);
+    const closedStudio = isClosedMarker(slots);
+    const closedAll = STUDIOS.every(s => isClosedMarker(effectiveSlots(key, s).slots));
+    const bookings = getAllBookings().filter(r => r.d === key);
 
-  const refreshLockUI = () => {
-    const closed = isMonthClosed(curr);
-    const unlockedCount = Object.keys(UNLOCKED_DAYS).filter(k => { const [, m, y] = k.split("/").map(Number); return m === curr.getMonth() + 1 && y === curr.getFullYear(); }).length;
-    lockStatusEl.textContent = closed
-      ? `${monthLabel()}: CERRADO (${unlockedCount} día${unlockedCount === 1 ? "" : "s"} desbloqueado${unlockedCount === 1 ? "" : "s"})`
-      : `${monthLabel()}: ABIERTO (todos los días con horarios se pueden reservar)`;
-    lockStatusEl.classList.toggle("is-closed", closed);
-    document.getElementById("adminCloseMonth").disabled = closed;
-    document.getElementById("adminOpenMonth").disabled = !closed;
-    const toggleDay = document.getElementById("adminToggleDay");
-    toggleDay.disabled = !closed || !selected;
-    toggleDay.textContent = selected && UNLOCKED_DAYS[toKey(selected)] ? "Volver a bloquear día seleccionado" : "Desbloquear día seleccionado";
-    document.getElementById("adminToggleDefault").textContent = CLOSED_DEFAULT ? "Dejar los meses abiertos por defecto" : "Cerrar todos los meses por defecto";
+    let status = ["Abierto", "is-open"];
+    if (locked) status = ["Cerrado (mes cerrado)", "is-closed"];
+    else if (closedAll) status = ["Cerrado", "is-closed"];
+    else if (closedStudio) status = [`Cerrado en ${agenda.studio}`, "is-closed"];
+    else if (custom) status = ["Horario especial", "is-custom"];
+
+    host.innerHTML = `
+      <div class="adm-day-head">
+        <div>
+          <div class="adm-day-kicker">Día elegido</div>
+          <h3 class="adm-day-title"></h3>
+        </div>
+        <div class="adm-badge ${status[1]}"></div>
+      </div>
+
+      <div class="adm-day-section">
+        <div class="adm-label">Turnos de este día</div>
+        <div class="adm-day-bookings"></div>
+        <button class="button button-secondary adm-small-btn" type="button" data-day="add">+ Agregar turno este día</button>
+      </div>
+
+      <div class="adm-day-section">
+        <div class="adm-label">Horarios de este día</div>
+        <div class="admin-segment adm-studio-switch" role="group" aria-label="Estudio">
+          ${STUDIOS.map(s => `<button type="button" data-studio="${escapeHtml(s)}" class="${s === agenda.studio ? "active" : ""}">${escapeHtml(s)}</button>`).join("")}
+        </div>
+        <p class="admin-hint adm-small adm-day-note"></p>
+        <div class="adm-day-editor"></div>
+        <div class="adm-form-actions">
+          <button class="button button-primary" type="button" data-day="save">Guardar horarios del día</button>
+          ${custom ? '<button class="button button-secondary" type="button" data-day="reset">Usar horarios de siempre</button>' : ""}
+        </div>
+      </div>
+
+      <div class="adm-day-section adm-day-danger">
+        ${closedAll
+          ? '<button class="button button-secondary" type="button" data-day="reopen">Volver a abrir este día</button>'
+          : '<button class="button admin-danger" type="button" data-day="closeall">Cerrar todo el día (los dos estudios)</button>'}
+        ${monthClosed ? `<button class="button button-secondary" type="button" data-day="lock">${UNLOCKED_DAYS[key] ? "Volver a bloquear este día" : "Habilitar este día (el mes está cerrado)"}</button>` : ""}
+      </div>`;
+
+    host.querySelector(".adm-day-title").textContent = capitalize(longDate(date));
+    host.querySelector(".adm-badge").textContent = status[0];
+    host.querySelector(".adm-day-note").textContent = closedStudio
+      ? `Este día está cerrado en ${agenda.studio}. Agregá horarios y guardá para abrirlo.`
+      : custom
+        ? `Horario especial para ${agenda.studio}. Quitá o agregá horarios y guardá.`
+        : `Se usan los horarios de siempre de ${agenda.studio}. Si los cambiás acá, solo cambian para este día.`;
+
+    const list = host.querySelector(".adm-day-bookings");
+    if (!bookings.length) list.innerHTML = '<div class="adm-muted">Sin turnos reservados.</div>';
+    bookings.forEach(r => list.appendChild(bookingCard(r, { compact: true })));
+
+    agenda.editor = mountSlotEditor(host.querySelector(".adm-day-editor"), closedStudio ? [] : slots);
+
+    host.querySelectorAll("[data-studio]").forEach(b => b.onclick = () => { agenda.studio = b.dataset.studio; renderDay(); });
+    host.querySelector('[data-day="add"]').onclick = () => { setTab("turnos"); openNewBooking(date); };
+
+    host.querySelector('[data-day="save"]').onclick = async () => {
+      const next = agenda.editor.get();
+      if (!next.length && !confirm(`No quedó ningún horario. ¿Dejar este día cerrado en ${agenda.studio}?`)) return;
+      const obj = customDayObject(key);
+      obj[agenda.studio] = next.length ? next : ["Sin horarios"];
+      CUSTOM_WORK_DAYS = { ...CUSTOM_WORK_DAYS, [key]: obj };
+      await saveScheduleToCloud("Horarios del día guardados");
+      renderCalendar(); renderDay();
+    };
+    const resetBtn = host.querySelector('[data-day="reset"]');
+    if (resetBtn) resetBtn.onclick = async () => {
+      const obj = customDayObject(key);
+      delete obj[agenda.studio];
+      const nextDays = { ...CUSTOM_WORK_DAYS };
+      if (Object.keys(obj).length) nextDays[key] = obj; else delete nextDays[key];
+      CUSTOM_WORK_DAYS = nextDays;
+      await saveScheduleToCloud("Se usan los horarios de siempre");
+      renderCalendar(); renderDay();
+    };
+    const closeAll = host.querySelector('[data-day="closeall"]');
+    if (closeAll) closeAll.onclick = async () => {
+      const extra = bookings.length ? `\n\nOjo: ya hay ${bookings.length} turno${bookings.length === 1 ? "" : "s"} reservado${bookings.length === 1 ? "" : "s"} ese día (no se borran).` : "";
+      if (!confirm(`¿Cerrar el ${longDate(date)}? Las clientas no van a poder reservar ese día.${extra}`)) return;
+      CUSTOM_WORK_DAYS = { ...CUSTOM_WORK_DAYS, [key]: Object.fromEntries(STUDIOS.map(s => [s, ["Sin horarios"]])) };
+      await saveScheduleToCloud("Día cerrado");
+      renderCalendar(); renderDay();
+    };
+    const reopen = host.querySelector('[data-day="reopen"]');
+    if (reopen) reopen.onclick = async () => {
+      const obj = customDayObject(key);
+      STUDIOS.forEach(s => { if (isClosedMarker(obj[s])) delete obj[s]; });
+      const nextDays = { ...CUSTOM_WORK_DAYS };
+      if (Object.keys(obj).length) nextDays[key] = obj; else delete nextDays[key];
+      CUSTOM_WORK_DAYS = nextDays;
+      await saveScheduleToCloud("Día abierto otra vez");
+      renderCalendar(); renderDay();
+    };
+    const lockBtn = host.querySelector('[data-day="lock"]');
+    if (lockBtn) lockBtn.onclick = async () => {
+      if (UNLOCKED_DAYS[key]) delete UNLOCKED_DAYS[key]; else UNLOCKED_DAYS[key] = true;
+      await saveScheduleToCloud(UNLOCKED_DAYS[key] ? "Día habilitado" : "Día bloqueado");
+      renderCalendar(); renderDay(); renderMonth();
+    };
   };
 
-  const saveLockState = async () => {
-    persistLockState();
-    renderScheduleCal();
-    refreshLockUI();
-    if (isCloudEnabled()) {
-      const ok = await cloudUpsert("page_changes", {id: "schedule", data: getSchedulePayload()});
-      if (!ok) alert("Error al guardar en la nube, pero quedó guardado localmente.");
-      else adminToast("Cambios guardados");
-    } else adminToast("Guardado en este dispositivo");
+  const monthName = () => `${MONTHS_FULL[agenda.month.getMonth()]} ${agenda.month.getFullYear()}`;
+  const renderMonth = () => {
+    const closed = isMonthClosed(agenda.month);
+    const unlockedCount = Object.keys(UNLOCKED_DAYS).filter(k => { const [, mm, yy] = k.split("/").map(Number); return mm === agenda.month.getMonth() + 1 && yy === agenda.month.getFullYear(); }).length;
+    const st = $("admMonthStatus");
+    st.textContent = closed
+      ? `${capitalize(monthName())}: cerrado${unlockedCount ? ` (${unlockedCount} día${unlockedCount === 1 ? "" : "s"} habilitado${unlockedCount === 1 ? "" : "s"})` : ""}`
+      : `${capitalize(monthName())}: abierto para reservar`;
+    st.classList.toggle("is-closed", closed);
+    $("admCloseMonth").disabled = closed;
+    $("admOpenMonth").disabled = !closed;
+    $("admCloseMonth").textContent = `Cerrar ${monthName()}`;
+    $("admOpenMonth").textContent = `Abrir ${monthName()}`;
+    $("admToggleDefault").textContent = CLOSED_DEFAULT ? "Dejar los meses nuevos abiertos" : "Que los meses nuevos empiecen cerrados";
   };
-
   const clearUnlockedOfMonth = () => {
-    Object.keys(UNLOCKED_DAYS).forEach(k => { const [, m, y] = k.split("/").map(Number); if (m === curr.getMonth() + 1 && y === curr.getFullYear()) delete UNLOCKED_DAYS[k]; });
+    Object.keys(UNLOCKED_DAYS).forEach(k => { const [, mm, yy] = k.split("/").map(Number); if (mm === agenda.month.getMonth() + 1 && yy === agenda.month.getFullYear()) delete UNLOCKED_DAYS[k]; });
   };
-
-  document.getElementById("adminCloseMonth").onclick = () => {
-    if (!confirm(`¿Cerrar TODOS los turnos de ${monthLabel()}? Las clientas no podrán reservar hasta que desbloquees días.`)) return;
-    CLOSED_MONTHS[monthKeyOf(curr)] = true;
+  const afterLockChange = async (msg) => { await saveScheduleToCloud(msg); renderCalendar(); renderDay(); renderMonth(); };
+  $("admCloseMonth").onclick = () => {
+    if (!confirm(`¿Cerrar todo ${monthName()}? Las clientas no van a poder reservar hasta que lo abras o habilites días.`)) return;
+    CLOSED_MONTHS[monthKeyOf(agenda.month)] = true;
     clearUnlockedOfMonth();
-    saveLockState();
+    afterLockChange("Mes cerrado");
   };
-  document.getElementById("adminOpenMonth").onclick = () => {
-    CLOSED_MONTHS[monthKeyOf(curr)] = false;
+  $("admOpenMonth").onclick = () => {
+    CLOSED_MONTHS[monthKeyOf(agenda.month)] = false;
     clearUnlockedOfMonth();
-    saveLockState();
+    afterLockChange("Mes abierto");
   };
-  document.getElementById("adminToggleDay").onclick = () => {
-    if (!selected) return;
-    const k = toKey(selected);
-    if (UNLOCKED_DAYS[k]) delete UNLOCKED_DAYS[k]; else UNLOCKED_DAYS[k] = true;
-    saveLockState();
-  };
-  document.getElementById("adminToggleDefault").onclick = () => {
+  $("admToggleDefault").onclick = () => {
     const msg = CLOSED_DEFAULT
-      ? "¿Dejar los meses abiertos por defecto?"
-      : "¿Cerrar TODOS los meses por defecto? Solo se podrá reservar en los meses que abras y en los días que desbloquees.";
+      ? "¿Dejar los meses nuevos abiertos para reservar?"
+      : "¿Que los meses nuevos empiecen cerrados? Solo se va a poder reservar en los meses que abras y en los días que habilites.";
     if (!confirm(msg)) return;
     CLOSED_DEFAULT = !CLOSED_DEFAULT;
-    saveLockState();
+    afterLockChange("Listo");
+  };
+  $("admCalPrev").onclick = () => { agenda.month.setMonth(agenda.month.getMonth() - 1); renderCalendar(); renderMonth(); };
+  $("admCalNext").onclick = () => { agenda.month.setMonth(agenda.month.getMonth() + 1); renderCalendar(); renderMonth(); };
+
+  const renderAgenda = () => { renderCalendar(); renderDay(); renderMonth(); };
+
+  // ---------- Horarios de siempre ----------
+  const weeklyEditors = {};
+  const renderWeekly = () => {
+    const host = $("admWeeklySlots");
+    host.innerHTML = "";
+    STUDIOS.forEach(studio => {
+      const card = document.createElement("div");
+      card.className = "admin-card";
+      card.innerHTML = `
+        <h3></h3>
+        <div class="adm-weekly-editor"></div>
+        <div class="adm-form-actions">
+          <button class="button button-primary" type="button" data-w="save">Guardar</button>
+          <button class="button button-secondary" type="button" data-w="default">Volver a los sugeridos</button>
+        </div>`;
+      card.querySelector("h3").textContent = studio;
+      weeklyEditors[studio] = mountSlotEditor(card.querySelector(".adm-weekly-editor"), WORK_SLOTS[studio] || DEFAULT_SLOTS);
+      card.querySelector('[data-w="save"]').onclick = async () => {
+        const next = weeklyEditors[studio].get();
+        if (!next.length) { adminToast("Dejá al menos un horario", "error"); return; }
+        WORK_SLOTS = { ...WORK_SLOTS, [studio]: next };
+        await saveScheduleToCloud(`Horarios de ${studio} guardados`);
+      };
+      card.querySelector('[data-w="default"]').onclick = () => {
+        weeklyEditors[studio].set(DEFAULT_SLOTS);
+        adminToast("Revisá y tocá Guardar para aplicar");
+      };
+      host.appendChild(card);
+    });
   };
 
-  document.getElementById("adminSchedulePrev").onclick = () => { curr.setMonth(curr.getMonth()-1); renderScheduleCal(); refreshLockUI(); };
-  document.getElementById("adminScheduleNext").onclick = () => { curr.setMonth(curr.getMonth()+1); renderScheduleCal(); refreshLockUI(); };
-  renderScheduleCal();
-  selectDay(new Date());
+  // ---------- Página ----------
+  $("adminEnableEdit").onclick = () => { closePanel(); enableVisualEditing(); };
+  const pages = [["index.html", "Inicio"], ["servicios.html", "Servicios"], ["galeria.html", "Galería"], ["opiniones.html", "Opiniones"], ["contacto.html", "Contacto"], ["reservar.html", "Reservar"]];
+  $("admPages").innerHTML = pages.map(([href, label]) => {
+    const current = (location.pathname.split("/").pop() || "index.html") === href;
+    return `<a class="adm-page-link${current ? " is-current" : ""}" href="${href}">${label}${current ? " · estás acá" : ""}</a>`;
+  }).join("");
+
+  // ---------- Ajustes ----------
+  const refreshWaTest = () => {
+    const n = sanitizeWhatsapp($("adminWaNumber").value);
+    $("admTestWa").href = n ? `https://wa.me/${n}` : "#";
+  };
+  $("adminWaNumber").oninput = refreshWaTest;
+  adminUI.fillSettings = () => {
+    $("adminWaNumber").value = WHATSAPP_NUMBER;
+    $("adminMpLink").value = BANK_ALIAS;
+    refreshWaTest();
+    $("adminSupabaseUrl").value = SUPABASE_URL;
+    $("adminSupabaseKey").value = SUPABASE_KEY;
+    $("adminSessionInfo").textContent = adminSession && adminSession.email ? `Sesión iniciada como ${adminSession.email}.` : "Sesión iniciada.";
+    $("admTodayLabel").textContent = capitalize(longDate(new Date()));
+  };
+
+  $("adminSaveConfig").onclick = async () => {
+    const wa = sanitizeWhatsapp($("adminWaNumber").value);
+    const mp = $("adminMpLink").value.trim().slice(0, 120);
+    if (!wa || wa.length < 8) { adminToast("Revisá el número de WhatsApp", "error"); return; }
+    if (!mp) { adminToast("Completá el alias", "error"); return; }
+    if (isCloudEnabled()) {
+      const ok = await cloudUpsert("config", { id: 1, wa, mp });
+      if (!ok) { adminToast("No se pudo guardar en la nube. Probá de nuevo.", "error"); return; }
+    }
+    localStorage.setItem("miri_wa_number", wa);
+    localStorage.setItem("miri_mp_link", mp);
+    WHATSAPP_NUMBER = wa;
+    BANK_ALIAS = mp;
+    applySavedChanges();
+    adminToast("Datos guardados", "ok");
+  };
+
+  $("admPasswordForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const p1 = $("admNewPass").value;
+    const p2 = $("admNewPass2").value;
+    if (p1.length < 8) { adminToast("La contraseña necesita al menos 8 caracteres", "error"); return; }
+    if (p1 !== p2) { adminToast("Las contraseñas no coinciden", "error"); return; }
+    try {
+      const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+        method: "PUT",
+        headers: await cloudHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ password: p1 })
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      $("admPasswordForm").reset();
+      adminToast("Contraseña cambiada", "ok");
+    } catch (err) {
+      adminToast("No se pudo cambiar la contraseña. Cerrá sesión, volvé a entrar y probá de nuevo.", "error");
+    }
+  };
+
+  $("adminLogout").onclick = () => {
+    adminSignOut();
+    closePanel();
+    syncWithCloud().catch(() => {});
+  };
+  $("adminSyncFromCloud").onclick = async () => {
+    adminUI.setSync("syncing");
+    const ok = await syncWithCloud();
+    adminUI.setSync(ok ? "ok" : "off");
+    adminUI.render();
+    adminToast(ok ? "Datos actualizados" : "No se pudo conectar con la nube", ok ? "ok" : "error");
+  };
+  $("adminSaveCloudConfig").onclick = () => {
+    if (!confirm("¿Cambiar la conexión a la nube? Solo afecta a este dispositivo.")) return;
+    localStorage.setItem("miri_supabase_url", $("adminSupabaseUrl").value.trim());
+    localStorage.setItem("miri_supabase_key", $("adminSupabaseKey").value.trim());
+    location.reload();
+  };
+  $("adminResetLocal").onclick = () => {
+    if (confirm("¿Borrar los datos guardados en este dispositivo? Los datos de la nube no se tocan.")) { localStorage.clear(); location.reload(); }
+  };
+  $("adminDownloadChanges").onclick = () => {
+    const data = {
+      config: { wa: WHATSAPP_NUMBER, mp: BANK_ALIAS, supabase_url: SUPABASE_URL, supabase_key: SUPABASE_KEY },
+      // Sin nombres de clientas: este archivo suele subirse al repositorio público
+      bookings: Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem("bookedSlots") || "{}")).map(([day, list]) => [
+        day, (Array.isArray(list) ? list : []).map(item => (item && typeof item === "object") ? { ...item, name: "-" } : item)
+      ])),
+      schedule: getSchedulePayload(),
+      changes: {}
+    };
+    ["inicio", "servicios", "galeria", "opiniones", "contacto", "reservar", "global"].forEach(p => {
+      const s = localStorage.getItem(`miri_changes_${p}`);
+      if (s) { try { data.changes[p] = JSON.parse(s); } catch (e) {} }
+    });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+    a.download = "miri_data.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+
+  // ---------- Render general ----------
+  adminUI.render = () => {
+    if (!adminOverlay || adminOverlay.style.display !== "flex") return;
+    const t = adminUI.tab;
+    if (t === "inicio") renderHome();
+    else if (t === "turnos") renderTurnos();
+    else if (t === "agenda") renderAgenda();
+  };
+  adminUI.refreshSchedule = () => {
+    // Después de bajar datos frescos: se rearman los editores con lo último guardado
+    renderWeekly();
+    if (adminUI.tab === "agenda") renderAgenda();
+  };
+  renderWeekly();
 };
 
 // Ingreso con usuario y contraseña antes de abrir el panel
@@ -991,30 +1486,18 @@ const showAdminLogin = () => {
 
 const openAdminPanel = () => {
   if (!isAdminLoggedIn()) { showAdminLogin(); return; }
-  // Forzar reinyección si falta el campo de horarios (por actualizaciones de código)
-  if(adminOverlay && !document.getElementById("adminWorkSlots")) {
-    adminOverlay.remove();
-    adminOverlay = null;
-  }
-  if(!adminOverlay) injectAdminUI();
+  // Si quedó un panel de una versión anterior en memoria, se vuelve a armar
+  if (adminOverlay && !document.getElementById("admCalGrid")) { adminOverlay.remove(); adminOverlay = null; }
+  if (!adminOverlay) injectAdminUI();
   adminOverlay.style.display = "flex";
-  document.getElementById("adminWaNumber").value = WHATSAPP_NUMBER;
-  const sessionInfo = document.getElementById("adminSessionInfo");
-  if (sessionInfo) sessionInfo.textContent = adminSession && adminSession.email ? `Sesión iniciada como ${adminSession.email}.` : "Sesión iniciada.";
-  document.getElementById("adminMpLink").value = BANK_ALIAS;
-  
-  const currentWorkStudio = document.getElementById("adminWorkSlotStudio").value;
-  document.getElementById("adminWorkSlots").value = (WORK_SLOTS[currentWorkStudio] || []).join(", ");
-  
-  if(isCloudEnabled()) {
-    document.getElementById("adminSupabaseUrl").value = SUPABASE_URL;
-    document.getElementById("adminSupabaseKey").value = SUPABASE_KEY;
-  }
-  
-  // Sincronizar antes de mostrar la tabla para ver los turnos más recientes
-  syncWithCloud().then(() => {
-    renderAdminBookings();
-  });
+  document.documentElement.classList.add("adm-open");
+  adminUI.fillSettings();
+  adminUI.setTab(adminUI.tab || "inicio");
+  // Datos frescos (turnos con nombres, horarios y bloqueos) antes de mostrar todo
+  adminUI.setSync("syncing");
+  syncWithCloud()
+    .then(ok => { adminUI.setSync(ok ? "ok" : "off"); adminUI.refreshSchedule(); adminUI.render(); })
+    .catch(() => adminUI.setSync("off"));
 };
 
 let adminTimer = null;
@@ -1661,84 +2144,9 @@ const startCloudSyncPolling = () => {
 };
 
 const parseBookingDate = (d) => { const [dd, mm, yy] = d.split("/").map(Number); return new Date(yy, mm - 1, dd); };
-const DOW_LONG = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
 
-const renderAdminBookings = () => {
-  const list = document.getElementById("adminBookingsTable"); if(!list) return;
-  const b = JSON.parse(localStorage.getItem("bookedSlots") || "{}");
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-
-  // Aplanar y normalizar
-  const all = [];
-  Object.keys(b).forEach(d => {
-    (b[d] || []).filter(x => x !== null && x !== undefined).forEach(booking => {
-      const isObj = typeof booking === "object";
-      all.push({
-        d,
-        date: parseBookingDate(d),
-        time: isObj ? booking.time : booking,
-        studio: isObj ? (booking.studio || "Monserrat") : "Monserrat",
-        name: isObj ? (booking.name || "-") : "-",
-        service: isObj ? (booking.service || "") : "",
-        createdAt: isObj ? (booking.created_at || null) : null
-      });
-    });
-  });
-
-  const upcoming = all.filter(x => x.date >= today);
-  const todayCount = all.filter(x => x.date.getTime() === today.getTime()).length;
-
-  const stats = document.getElementById("adminStats");
-  if (stats) stats.innerHTML = `
-    <div class="admin-stat"><strong>${todayCount}</strong><span>Hoy</span></div>
-    <div class="admin-stat"><strong>${upcoming.length}</strong><span>Próximos</span></div>
-    <div class="admin-stat"><strong>${all.length}</strong><span>En total</span></div>`;
-  document.getElementById("adminFilterUpcoming")?.classList.toggle("active", adminBookingFilter === "upcoming");
-  document.getElementById("adminFilterAll")?.classList.toggle("active", adminBookingFilter === "all");
-
-  const rows = (adminBookingFilter === "upcoming" ? upcoming : all)
-    .sort((x, y) => adminBookingFilter === "upcoming"
-      ? (x.date - y.date) || String(x.time).localeCompare(String(y.time))
-      : (y.date - x.date) || String(x.time).localeCompare(String(y.time)));
-
-  list.innerHTML = "";
-  if (!rows.length) {
-    list.innerHTML = `<div class="admin-empty">${adminBookingFilter === "upcoming" ? "No hay turnos próximos." : "Todavía no hay turnos."}</div>`;
-    return;
-  }
-
-  let lastDay = "";
-  rows.forEach(r => {
-    if (r.d !== lastDay) {
-      lastDay = r.d;
-      const isToday = r.date.getTime() === today.getTime();
-      const head = document.createElement("div");
-      head.className = "admin-day-head";
-      head.textContent = `${isToday ? "Hoy · " : ""}${DOW_LONG[r.date.getDay()]} ${r.d}`;
-      list.appendChild(head);
-    }
-    let created = "";
-    if (r.createdAt) {
-      const c = new Date(r.createdAt);
-      created = `Reservó el ${c.getDate()}/${c.getMonth() + 1} a las ${c.getHours()}:${String(c.getMinutes()).padStart(2, "0")}`;
-    }
-    const studioClass = isSameStudio(r.studio, "Monserrat") ? "monserrat" : "jose-marmol";
-    const card = document.createElement("div");
-    card.className = "admin-booking";
-    card.innerHTML = `
-      <div class="admin-booking-time">${escapeHtml(r.time)}</div>
-      <div class="admin-booking-info">
-        <strong>${escapeHtml(r.name)}</strong>
-        <span>${r.service ? escapeHtml(r.service) + " · " : ""}<em class="studio-tag ${studioClass}">${escapeHtml(r.studio)}</em></span>
-        ${created ? `<small>${escapeHtml(created)}</small>` : ""}
-      </div>
-      <button class="button-release" type="button">Liberar</button>`;
-    card.querySelector(".button-release").addEventListener("click", () => {
-      if (confirm(`¿Liberar el turno de ${r.name === "-" ? "este horario" : r.name} (${r.d} ${r.time})? Quedará disponible para reservar.`)) window.releaseSlot(r.d, r.time, r.studio);
-    });
-    list.appendChild(card);
-  });
-};
+// Vuelve a dibujar la sección visible del panel (se llama también al sincronizar turnos)
+const renderAdminBookings = () => adminUI.render();
 
 window.releaseSlot = (d, t, s) => {
   const b = JSON.parse(localStorage.getItem("bookedSlots") || "{}");
@@ -1752,9 +2160,13 @@ window.releaseSlot = (d, t, s) => {
     removePendingCloudBooking(getBookingCloudId(d, t, s));
     if(isCloudEnabled()) {
       const safeId = getBookingCloudId(d, t, s);
-      cloudDelete("bookings", safeId);
-    }
+      cloudDelete("bookings", safeId).then(ok => {
+        if (ok) adminToast("Turno liberado", "ok");
+        else { adminToast("No se pudo liberar en la nube. Probá de nuevo.", "error"); syncBookingsFromCloud(); }
+      });
+    } else adminToast("Turno liberado", "ok");
     renderAdminBookings();
+    if (window.__miriRenderCal) window.__miriRenderCal();
   }
 };
 
